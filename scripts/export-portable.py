@@ -7,6 +7,7 @@ import hashlib
 import json
 import stat
 from pathlib import Path, PurePosixPath, PureWindowsPath
+from urllib.parse import unquote
 from xml.etree import ElementTree
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
@@ -21,25 +22,56 @@ def _digest(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def _runtime_entries(archive: ZipFile, *, launcher: str) -> list[ZipInfo]:
+def _read_xml(archive: ZipFile, name: str, *, max_bytes: int) -> ElementTree.Element:
+    with archive.open(name) as reader:
+        data = reader.read(max_bytes + 1)
+    lexical = data.replace(b"\x00", b"").upper()
+    if len(data) > max_bytes or b"<!DOCTYPE" in lexical or b"<!ENTITY" in lexical:
+        raise ValueError(f"Invalid sealed package XML: {name}")
+    return ElementTree.fromstring(data)
+
+
+def _safe_path(name: str) -> bool:
+    path = PurePosixPath(name)
+    return (
+        bool(path.parts) and not path.is_absolute() and path.as_posix() == name
+        and not any(
+            part == ".." or part.endswith((".", " ")) or PureWindowsPath(part).is_reserved()
+            or any(char in '\\:<>|"*?' or ord(char) < 32 for char in part)
+            for part in path.parts
+        )
+    )
+
+
+def _block_map_files(archive: ZipFile) -> dict[str, int]:
+    block_map = _read_xml(archive, "AppxBlockMap.xml", max_bytes=24 * 1024**2)
+    namespace = "{http://schemas.microsoft.com/appx/2010/blockmap}"
+    if block_map.tag != namespace + "BlockMap":
+        raise ValueError("Invalid MSIX block map")
+    files = {}
+    for entry in block_map.findall(namespace + "File"):
+        path = entry.get("Name", "").replace("\\", "/")
+        if not _safe_path(path) or path in files:
+            raise ValueError("Unsafe or duplicate path in MSIX block map")
+        files[path] = int(entry.get("Size", "-1"))
+    return files
+
+
+def _runtime_entries(archive: ZipFile, *, launcher: str) -> list[tuple[str, ZipInfo]]:
     entries = archive.infolist()
     if len(entries) > 20_000 or sum(info.file_size for info in entries) > 2 * 1024**3:
         raise ValueError("Package exceeds the supported portable size")
+    block_map = _block_map_files(archive)
     seen = set()
     selected = []
     for info in entries:
         if info.is_dir():
             continue
-        path = PurePosixPath(info.filename)
-        folded = info.filename.casefold()
+        name = unquote(info.filename, encoding="utf-8", errors="strict")
+        folded = name.casefold()
         if (
-            info.orig_filename != info.filename or path.is_absolute() or not path.parts
-            or any(
-                part == ".." or part.endswith((".", " ")) or PureWindowsPath(part).is_reserved()
-                or any(char in part for char in '\\:<>|"*?')
-                for part in path.parts
-            )
-            or path.as_posix() != info.filename or folded in seen
+            info.orig_filename != info.filename or not _safe_path(info.filename) or not _safe_path(name)
+            or info.filename.count("/") != name.count("/") or folded in seen
             or stat.S_IFMT(info.external_attr >> 16) not in {0, stat.S_IFREG}
         ):
             raise ValueError("Package contains an unsafe or ambiguous member")
@@ -47,12 +79,17 @@ def _runtime_entries(archive: ZipFile, *, launcher: str) -> list[ZipInfo]:
             raise ValueError("The portable export expects an unsigned candidate")
         seen.add(folded)
         if folded not in PACKAGING_METADATA:
-            selected.append(info)
-    if launcher.casefold() not in seen or not any(
-        item.filename.startswith("_internal/") for item in selected
-    ):
+            if block_map.pop(name, None) != info.file_size:
+                raise ValueError("Runtime member differs from the MSIX block map")
+            selected.append((name, info))
+    if any(name.casefold() not in PACKAGING_METADATA for name in block_map):
+        raise ValueError("An MSIX block-map runtime file is missing")
+    names = {name for name, _ in selected}
+    if launcher not in names or not any(name.startswith("_internal/") for name in names):
         raise ValueError("The package has no complete Windows launcher payload")
-    return sorted(selected, key=lambda item: item.filename)
+    if any(parent.as_posix().casefold() in seen for name in names for parent in PurePosixPath(name).parents):
+        raise ValueError("An MSIX member is also used as a directory")
+    return sorted(selected, key=lambda item: item[0])
 
 
 def export(package: Path, materialization: Path, output: Path) -> dict:
@@ -81,12 +118,7 @@ def export(package: Path, materialization: Path, output: Path) -> dict:
 
     files = {}
     with ZipFile(package) as source:
-        with source.open("AppxManifest.xml") as reader:
-            raw_manifest = reader.read(512 * 1024 + 1)
-        lexical = raw_manifest.replace(b"\x00", b"").upper()
-        if len(raw_manifest) > 512 * 1024 or b"<!DOCTYPE" in lexical or b"<!ENTITY" in lexical:
-            raise ValueError("Invalid sealed package manifest")
-        manifest = ElementTree.fromstring(raw_manifest)
+        manifest = _read_xml(source, "AppxManifest.xml", max_bytes=512 * 1024)
         identity = manifest.find("./{*}Identity")
         application = manifest.find("./{*}Applications/{*}Application")
         if (
@@ -99,8 +131,7 @@ def export(package: Path, materialization: Path, output: Path) -> dict:
         launcher = application.get("Executable", "")
         entries = _runtime_entries(source, launcher=launcher)
         with ZipFile(output, mode="x", compression=ZIP_DEFLATED, compresslevel=6) as target:
-            for item in entries:
-                name = item.filename
+            for name, item in entries:
                 digest = hashlib.sha256()
                 with source.open(item) as reader, target.open(name, "w") as writer:
                     for chunk in iter(lambda: reader.read(1024 * 1024), b""):

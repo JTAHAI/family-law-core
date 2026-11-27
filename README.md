@@ -34,8 +34,9 @@ test dependencies. Pass `--full` to run the entire state application's suite.
 Use each generated application's existing `scripts/build-msix.ps1` from its
 `app/` directory to build an unsigned Essential candidate. The portable
 exporter takes that MSIX, its passing build summary, and the materialization
-receipt. It writes a ZIP beside the receipt and verifies every shipped byte
-against the sealed package.
+receipt. It writes a ZIP beside the receipt, restores Windows filenames from
+the package block map, and verifies every shipped byte against the sealed
+package.
 
 ```powershell
 python scripts/export-portable.py --package dist/compatibility/nh/app/dist/core-candidate/msix/NHFamilyLawLLM_8.0.10.0_x64.msix --materialization dist/compatibility/nh/materialization.json --output dist/compatibility/nh/NHFamilyLawLLM-portable-x64.zip
