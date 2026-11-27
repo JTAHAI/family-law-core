@@ -8,6 +8,10 @@ on:
         description: Exercise the complete state application suites
         type: boolean
         default: false
+      build_windows:
+        description: Build and exercise unsigned Windows candidates
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -91,6 +95,25 @@ jobs:
               commands = ["xvfb-run", "--auto-servernum", "--auth-file",
                           str(work / "xauthority"), *commands]
           subprocess.run(commands, check=True)
+      - name: Build Essential x64 candidate
+        if: ${{ runner.os == 'Windows' && inputs.build_windows }}
+        working-directory: dist/state/app
+        shell: pwsh
+        run: |
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build-msix.ps1 -OutputRoot dist/core-candidate -PackagingRoot dist/core-candidate-stage -FeatureTier essential -Unsigned
+          if ($LASTEXITCODE -ne 0) { throw 'Windows candidate build failed.' }
+      - name: Check frozen health and tracked DOCX
+        if: ${{ runner.os == 'Windows' && inputs.build_windows }}
+        working-directory: dist/state/app
+        shell: pwsh
+        run: |
+          $packages = @(Get-ChildItem -LiteralPath dist/core-candidate/msix -File -Filter *.msix)
+          $launchers = @(Get-ChildItem -LiteralPath dist/core-candidate/runtime -File -Filter '*FamilyLawLLM.exe')
+          if ($packages.Count -ne 1 -or $launchers.Count -ne 1) {
+            throw 'Expected exactly one candidate and one launcher.'
+          }
+          python -B scripts/run-v8-tracked-docx-e2e.py --runtime-executable $launchers[0].FullName --package $packages[0].FullName --output dist/core-candidate/evidence/core-tracked-docx.json
+          if ($LASTEXITCODE -ne 0) { throw 'Frozen Windows qualification failed.' }
       - name: Preserve test receipts
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
@@ -102,4 +125,13 @@ jobs:
             dist/state/qualification-*/results.xml
             dist/state/qualification-*/summary.json
             dist/state/qualification-*/dependencies.json
+            dist/state/app/dist/core-candidate/evidence/test-summary.txt
+            dist/state/app/dist/core-candidate/evidence/core-tracked-docx.json
+          if-no-files-found: error
+      - name: Preserve the exact unsigned MSIX
+        if: ${{ runner.os == 'Windows' && inputs.build_windows && !cancelled() && hashFiles('dist/state/app/dist/core-candidate/msix/*.msix') != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: core-windows-candidate-${{ matrix.state.jurisdiction }}-${{ github.sha }}
+          path: dist/state/app/dist/core-candidate/msix/*.msix
           if-no-files-found: error

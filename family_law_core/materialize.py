@@ -5,10 +5,10 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import shutil
 import stat
 import subprocess
 import tempfile
+import textwrap
 from importlib.resources import files
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from zipfile import ZipFile
@@ -41,6 +41,16 @@ RESERVE_ENV = {
     "US-ME": "MFL_MINIMUM_WRITE_RESERVE_BYTES",
     "US-NH": "NHFL_MINIMUM_WRITE_RESERVE_BYTES",
 }
+HEALTH_ADAPTERS = {
+    "US-ME": (
+        "maine_family_law_llm", "focaf_library", "bundled_focaf_assets",
+        "fa6643284fccf75300b2aa7b367e382295bbb694",
+    ),
+    "US-NH": (
+        "nh_family_law_llm", "family_toolkit", "bundled_nh_family_toolkit_assets",
+        "8d1986fd2f334d25167817e715fd29b91448ddca",
+    ),
+}
 
 
 def _git_blob_id(payload: bytes) -> str:
@@ -48,7 +58,9 @@ def _git_blob_id(payload: bytes) -> str:
     return hashlib.sha1(header + payload, usedforsecurity=False).hexdigest()
 
 
-def _extract_source(archive: ZipFile, destination: Path) -> None:
+def _extract_source(
+    archive: ZipFile, destination: Path, *, expected: dict[str, tuple[int, str]] | None = None,
+) -> None:
     entries = archive.infolist()
     if len(entries) > 10_000 or sum(item.file_size for item in entries) > 512 * 1024**2:
         raise ValueError("Pinned source exceeds the allowed materialization size")
@@ -74,14 +86,92 @@ def _extract_source(archive: ZipFile, destination: Path) -> None:
         key = item.filename.casefold()
         if key in opened:
             raise ValueError("Duplicate pinned source path")
+        if expected is not None and item.filename not in expected:
+            raise ValueError("Source archive contains a path outside the pinned Git tree")
         opened.add(key)
         target = destination.joinpath(*path.parts)
         target.parent.mkdir(parents=True, exist_ok=True)
+        header = f"blob {item.file_size}\0".encode("ascii")
+        blob = hashlib.sha1(header, usedforsecurity=False)
         with archive.open(item) as reader, target.open("xb") as writer:
-            shutil.copyfileobj(reader, writer)
+            for chunk in iter(lambda: reader.read(1024 * 1024), b""):
+                writer.write(chunk)
+                blob.update(chunk)
         mode = (item.external_attr >> 16) & 0o777
+        if expected is not None:
+            mode, git_hash = expected[item.filename]
+            if blob.hexdigest() != git_hash:
+                raise ValueError(f"Materialized source differs from its Git blob: {item.filename}")
         if mode:
             target.chmod(mode)
+    if expected is not None and len(opened) != len(expected):
+        raise ValueError("Source archive omitted files from the pinned Git tree")
+
+
+def _pinned_files(git: list[str], commit: str) -> dict[str, tuple[int, str]]:
+    raw = subprocess.check_output([*git, "ls-tree", "-rz", commit], timeout=30)
+    expected = {}
+    for entry in filter(None, raw.split(b"\0")):
+        info, path = entry.split(b"\t", 1)
+        mode, kind, digest = info.split()
+        if kind != b"blob" or mode not in {b"100644", b"100755"}:
+            raise ValueError("Materialization expects a Git tree of regular files")
+        expected[path.decode("utf-8")] = (int(mode, 8) & 0o777, digest.decode("ascii"))
+    return expected
+
+
+def _materialize_health(app: Path, jurisdiction: str) -> dict[str, str]:
+    package, toolkit_module, component, upstream_blob = HEALTH_ADAPTERS[jurisdiction]
+    relative = Path("src") / package
+    adapter = app / relative / "runtime_resilience.py"
+    if _git_blob_id(adapter.read_bytes()) != upstream_blob:
+        raise ValueError("Unapproved donor change in runtime health implementation")
+    entrypoint = textwrap.dedent(f'''\
+        """Product adapter for the shared runtime health checks."""
+
+        import sys
+        from functools import lru_cache
+        from pathlib import Path
+
+        from ._core_runtime_health import runtime_health
+        from .{toolkit_module} import audit_packaged_printables
+        from .local_workbench_ui import ui_asset_root
+        from .sources import load_seed_manifest
+        from .version import PACKAGE_VERSION, VERSION
+
+
+        @lru_cache(maxsize=1)
+        def runtime_health_snapshot() -> dict:
+            frozen = bool(getattr(sys, "frozen", False))
+            if frozen:
+                bundle = getattr(sys, "_MEIPASS", Path(sys.executable).parent / "_internal")
+                root = Path(bundle).resolve()
+            else:
+                root = Path(__file__).resolve().parents[2]
+            return runtime_health(
+                root=root,
+                frozen=frozen,
+                version=VERSION,
+                package_version=PACKAGE_VERSION,
+                ui_asset_root=ui_asset_root,
+                load_seed_manifest=load_seed_manifest,
+                audit_printables=lambda: audit_packaged_printables(verify_hashes=True),
+                toolkit_component={component!r},
+            )
+
+
+        def clear_runtime_health_cache() -> None:
+            runtime_health_snapshot.cache_clear()
+        ''').encode("utf-8")
+    shared = files("family_law_core").joinpath("runtime_health.py").read_bytes()
+    (app / relative / "_core_runtime_health.py").write_bytes(shared)
+    adapter.write_bytes(entrypoint)
+    return {
+        (relative / file).as_posix(): hashlib.sha256(content).hexdigest()
+        for file, content in (
+            ("_core_runtime_health.py", shared), ("runtime_resilience.py", entrypoint),
+        )
+    }
 
 
 def materialize(jurisdiction: str, source_repo: Path, output: Path) -> dict:
@@ -94,12 +184,16 @@ def materialize(jurisdiction: str, source_repo: Path, output: Path) -> dict:
     # Require a caller-provisioned dist workspace and a fresh target.
     if "dist" not in parent.parts or not output.name or output.exists() or output.is_symlink():
         raise ValueError("Use a fresh output directory under the build dist workspace")
-    git = ["git", "--no-replace-objects", "-C", str(source_repo)]
+    git = [
+        "git", "--no-replace-objects", "-C", str(source_repo),
+        "-c", "core.autocrlf=false", "-c", "core.eol=lf",
+    ]
     tree = subprocess.check_output(
         [*git, "rev-parse", f"{product.commit}^{{tree}}"], text=True, timeout=20,
     ).strip()
     if tree != product.tree:
         raise ValueError("Pinned source tree mismatch")
+    expected_files = _pinned_files(git, product.commit)
 
     # An incomplete output has no materialization receipt and cannot be
     # confused with a successful output or reused by a later invocation.
@@ -113,7 +207,7 @@ def materialize(jurisdiction: str, source_repo: Path, output: Path) -> dict:
             check=True, timeout=120,
         )
         with ZipFile(source_archive) as archive:
-            _extract_source(archive, app)
+            _extract_source(archive, app, expected=expected_files)
 
     identity = json.loads((app / "store/msix/identity.example.json").read_bytes())
     if (
@@ -147,11 +241,13 @@ def materialize(jurisdiction: str, source_repo: Path, output: Path) -> dict:
             content = content.replace(placeholder, setting.encode("ascii"))
         target.write_bytes(content)
         modules[f"legal/{relative}"] = hashlib.sha256(content).hexdigest()
+    modules.update(_materialize_health(app, jurisdiction))
     receipt = {
         "schema_version": "family-law-core.materialization.v1",
         "jurisdiction": jurisdiction,
         "upstream_commit": product.commit,
         "upstream_tree": product.tree,
+        "upstream_verified_file_count": len(expected_files),
         "core_version": __version__,
         "package_identity": product.package_identity,
         "package_version": product.package_version,

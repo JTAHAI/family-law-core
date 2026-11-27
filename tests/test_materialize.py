@@ -39,3 +39,16 @@ def test_materializer_never_clobbers_output(tmp_path):
     with pytest.raises(ValueError, match="fresh"):
         materialize("US-NH", donor, output)
     assert marker.read_text(encoding="utf-8") == "synthetic marker"
+
+
+@pytest.mark.parametrize("corruption", ["modified", "missing", "extra"])
+def test_materialization_rejects_modified_or_omitted_git_blobs(tmp_path, corruption):
+    target = tmp_path / "archive.zip"
+    with ZipFile(target, "w") as archive:
+        if corruption == "modified":
+            archive.writestr("expected.txt", b"other bytes")
+        elif corruption == "extra":
+            archive.writestr("other.txt", b"synthetic extra member")
+    expected = {"expected.txt": (0o644, _git_blob_id(b"fictional upstream bytes"))}
+    with ZipFile(target) as archive, pytest.raises(ValueError, match="pinned Git tree|Git blob"):
+        _extract_source(archive, tmp_path / "source", expected=expected)
