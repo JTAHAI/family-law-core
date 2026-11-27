@@ -51,6 +51,10 @@ HEALTH_ADAPTERS = {
         "8d1986fd2f334d25167817e715fd29b91448ddca",
     ),
 }
+EVAL_ROOT_BLOBS = {
+    "US-ME": "9ecbcf4419c9297d80153ae04119b72e3b7db23b",
+    "US-NH": "9e85eebf2057bc936c606a919584e79cd6a3c8a3",
+}
 
 
 def _git_blob_id(payload: bytes) -> str:
@@ -174,6 +178,30 @@ def _materialize_health(app: Path, jurisdiction: str) -> dict[str, str]:
     }
 
 
+def _materialize_eval_root_check(app: Path, jurisdiction: str) -> dict[str, str]:
+    relative = Path("legal/evals")
+    entrypoint = app / relative / "external_eval_root.py"
+    original = entrypoint.read_bytes()
+    if _git_blob_id(original) != EVAL_ROOT_BLOBS[jurisdiction]:
+        raise ValueError("Unapproved donor change in external evaluation root")
+    text = original.decode("utf-8")
+    start = text.index("def _casefold_parts(")
+    end = text.index("def _looks_like_traversal", start)
+    text = text[:start] + text[end:]
+    text = text.replace(
+        "from typing import Iterable",
+        "from ._core_paths import protected_directory_segment as _contains_forbidden_segment",
+    )
+    rendered = text.encode("utf-8")
+    shared = files("family_law_core").joinpath("managed_paths.py").read_bytes()
+    entrypoint.write_bytes(rendered)
+    (app / relative / "_core_paths.py").write_bytes(shared)
+    return {
+        (relative / "external_eval_root.py").as_posix(): hashlib.sha256(rendered).hexdigest(),
+        (relative / "_core_paths.py").as_posix(): hashlib.sha256(shared).hexdigest(),
+    }
+
+
 def materialize(jurisdiction: str, source_repo: Path, output: Path) -> dict:
     product = PRODUCTS[jurisdiction]
     source_repo = source_repo.resolve(strict=True)
@@ -242,6 +270,7 @@ def materialize(jurisdiction: str, source_repo: Path, output: Path) -> dict:
         target.write_bytes(content)
         modules[f"legal/{relative}"] = hashlib.sha256(content).hexdigest()
     modules.update(_materialize_health(app, jurisdiction))
+    modules.update(_materialize_eval_root_check(app, jurisdiction))
     receipt = {
         "schema_version": "family-law-core.materialization.v1",
         "jurisdiction": jurisdiction,
