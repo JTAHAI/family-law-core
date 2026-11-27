@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "family-law-core"
+version = "0.1.0"
+description = "Shared local document, evidence, and security services for Family Law LLM"
+requires-python = ">=3.11"
+dependencies = ["cryptography>=50,<51"]
+license-files = ["licenses/*"]
+
+[project.optional-dependencies]
+test = ["pytest>=9,<10"]
+
+[project.scripts]
+family-law-materialize = "family_law_core.materialize:main"
+
+[tool.setuptools.packages.find]
+include = ["family_law_core*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
