@@ -31,6 +31,16 @@ the application and records dependency versions and JUnit results outside the
 generated application. It uses the selected interpreter's installed state-app
 test dependencies. Pass `--full` to run the entire state application's suite.
 
+Use each generated application's existing `scripts/build-msix.ps1` from its
+`app/` directory to build an unsigned Essential candidate. The portable
+exporter takes that MSIX, its passing build summary, and the materialization
+receipt. It writes a ZIP beside the receipt and verifies every shipped byte
+against the sealed package.
+
+```powershell
+python scripts/export-portable.py --package dist/compatibility/nh/app/dist/core-candidate/msix/NHFamilyLawLLM_8.0.10.0_x64.msix --materialization dist/compatibility/nh/materialization.json --output dist/compatibility/nh/NHFamilyLawLLM-portable-x64.zip
+```
+
 The shared jurisdiction verifier accepts an authenticated matter's existing
 selection, the expected jurisdiction, a trusted signing key, and the exact
 component bytes. A signed citation profile binds the parser implementation to

@@ -1,0 +1,105 @@
+name: Shared core compatibility
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      full:
+        description: Exercise the complete state application suites
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  state-application:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        state:
+          - jurisdiction: US-ME
+            repository: JTAHAI/maine-family-law-llm
+            commit: 89535c7e71b7f4d4e0ed23f48870bd043b1f8c87
+          - jurisdiction: US-NH
+            repository: JTAHAI/nh-family-law-llm
+            commit: 50b95093f0b9b63b8bb51cc44eca8a3aeaa4cc01
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ matrix.state.repository }}
+          ref: ${{ matrix.state.commit }}
+          path: dist/donor
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Prepare local build and test paths
+        shell: python
+        run: |
+          import os
+          from pathlib import Path
+
+          root = Path.cwd() / "dist"
+          temp = root / "temp"
+          cache = root / "pip-cache"
+          for path in (temp, cache):
+              path.mkdir()
+          values = {
+              "TMP": temp, "TEMP": temp, "TMPDIR": temp, "PIP_CACHE_DIR": cache,
+              "PYTHONDONTWRITEBYTECODE": "1",
+          }
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as stream:
+              for name, value in values.items():
+                  print(f"{name}={value}", file=stream)
+      - name: Install the shared core and its declared test dependencies
+        run: python -m pip install ".[test]"
+      - name: Exercise shared core
+        run: python -B -m pytest --basetemp dist/core-tests --junitxml dist/core-results.xml
+      - name: Materialize state application from the exact pinned tree
+        run: >-
+          python -B -m family_law_core.materialize
+          --jurisdiction ${{ matrix.state.jurisdiction }} --source-repo dist/donor
+          --output dist/state
+      - name: Install declared state dependencies
+        run: >-
+          python -m pip install "./dist/donor[api,dev]"
+          "psutil>=6,<8" "fpdf2>=2.8,<3" "Pillow>=12.3,<13" "jsonschema>=4,<5"
+      - name: Check installed dependencies
+        run: python -m pip check
+      - name: Exercise the materialized state's exact modules
+        shell: python
+        env:
+          NHFL_CORE_FULL: ${{ inputs.full }}
+        run: |
+          import os
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          commands = [sys.executable, "-B", "scripts/test-compatibility.py", "dist/state"]
+          if os.environ.get("NHFL_CORE_FULL") == "true":
+              commands.append("--full")
+          if os.name != "nt":
+              work = Path("dist").absolute()
+              commands = ["xvfb-run", "--auto-servernum", "--auth-file",
+                          str(work / "xauthority"), *commands]
+          subprocess.run(commands, check=True)
+      - name: Preserve test receipts
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: core-${{ matrix.state.jurisdiction }}-${{ matrix.os }}-${{ github.sha }}
+          path: |
+            dist/core-results.xml
+            dist/state/materialization.json
+            dist/state/qualification-*/results.xml
+            dist/state/qualification-*/summary.json
+            dist/state/qualification-*/dependencies.json
+          if-no-files-found: error
