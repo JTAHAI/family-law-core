@@ -122,7 +122,7 @@ jobs:
           path: |
             dist/core-results.xml
             dist/state/materialization.json
-            dist/state/qualification-*/results.xml
+            dist/state/qualification-*/results*.xml
             dist/state/qualification-*/summary.json
             dist/state/qualification-*/dependencies.json
             dist/state/app/dist/core-candidate/evidence/test-summary.txt

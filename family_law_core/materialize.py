@@ -19,6 +19,7 @@ from family_law_core.state_packs import ADAPTERS, citation_adapter_bytes
 
 # Guard every replacement against unreviewed changes in either donor.
 SHARED_MODULES = {
+    "answering/review_scope.py": "50c7837a357de91bb19531804c03f848d862b600",
     "security/authz.py": "ea306b6591d1cdd36e6762a650e70682de33a328",
     "security/tenant_isolation.py": "83044d928bb63674004a625a853ca87ce97dc454",
     "security/local_api_abuse_guard.py": "5f55912cb847ceb49cfc46ec84bab4c230520050",
@@ -26,6 +27,12 @@ SHARED_MODULES = {
     "evidence/timeline_builder.py": "1faa1e39c35193a444a925878a377cf293d5981e",
     "evidence/fact_to_evidence_mapper.py": "4eb7a11f7dbf5c475b19db6dbd6e649d02de8c8b",
     "document_intelligence/contracts.py": "d1e2c51b07565f26a8c21f3e0a8660378018c7e8",
+    "document_intelligence/baseline.py": "746f49443bf9275c7c4a13dc7aab0d4f308b2fdf",
+    "drafting/provenance.py": "392041f779298a645b7d103626edb3e1ace15229",
+    "drafting/templates.py": "91ade6aa44b3ab6afa3b3ff7e0e98d78c6afc916",
+    "runtime/crash_recovery.py": "9597cf2b30ad09564d73dd05451bbf27509ee5ab",
+    "security/clipboard_controls.py": "9014daf79f40481111a2bd77228265fa36c53aa7",
+    "security/parser_sandbox.py": "1547fc6869f3929ef7c86c9215908857ed92ba01",
     "security/local_request_firewall.py": "c22f24daae3120229cb939d2fd1fc444dbd380e9",
     "security/prompt_injection.py": "95d591fc0cba3b6985317459cbbd35ef5b6b9a00",
     "security/injection_defense.py": "fe1f18fae5270e21364fcb3dd15b4adb3ab0f58e",
@@ -54,6 +61,10 @@ HEALTH_ADAPTERS = {
 EVAL_ROOT_BLOBS = {
     "US-ME": "9ecbcf4419c9297d80153ae04119b72e3b7db23b",
     "US-NH": "9e85eebf2057bc936c606a919584e79cd6a3c8a3",
+}
+MODEL_ROOT_BLOBS = {
+    "US-ME": "3517ae757a208d9a0fcd5e2dd51a9983d8e529cf",
+    "US-NH": "d36b3350f2e2281ddc577b8eabfc99c71ba17137",
 }
 PACK_CATALOG_BLOBS = {
     "US-ME": "4b69801a8713656bf10bb194cbd79c418bf62f1d",
@@ -182,28 +193,30 @@ def _materialize_health(app: Path, jurisdiction: str) -> dict[str, str]:
     }
 
 
-def _materialize_eval_root_check(app: Path, jurisdiction: str) -> dict[str, str]:
-    relative = Path("legal/evals")
-    entrypoint = app / relative / "external_eval_root.py"
-    original = entrypoint.read_bytes()
-    if _git_blob_id(original) != EVAL_ROOT_BLOBS[jurisdiction]:
-        raise ValueError("Unapproved donor change in external evaluation root")
-    text = original.decode("utf-8")
-    start = text.index("def _casefold_parts(")
-    end = text.index("def _looks_like_traversal", start)
-    text = text[:start] + text[end:]
-    text = text.replace(
-        "from typing import Iterable",
-        "from ._core_paths import protected_directory_segment as _contains_forbidden_segment",
-    )
-    rendered = text.encode("utf-8")
+def _materialize_external_root_checks(app: Path, jurisdiction: str) -> dict[str, str]:
+    shared_path = "legal/evals/_core_paths.py"
     shared = files("family_law_core").joinpath("managed_paths.py").read_bytes()
-    entrypoint.write_bytes(rendered)
-    (app / relative / "_core_paths.py").write_bytes(shared)
-    return {
-        (relative / "external_eval_root.py").as_posix(): hashlib.sha256(rendered).hexdigest(),
-        (relative / "_core_paths.py").as_posix(): hashlib.sha256(shared).hexdigest(),
-    }
+    (app / shared_path).write_bytes(shared)
+    digests = {shared_path: hashlib.sha256(shared).hexdigest()}
+    for relative, upstream_blobs in (
+        ("legal/evals/external_eval_root.py", EVAL_ROOT_BLOBS),
+        ("legal/model_orchestration/store.py", MODEL_ROOT_BLOBS),
+    ):
+        entrypoint = app / relative
+        original = entrypoint.read_bytes()
+        if _git_blob_id(original) != upstream_blobs[jurisdiction]:
+            raise ValueError(f"Unapproved donor change in external root checks: {relative}")
+        source = original.decode("utf-8")
+        start = source.index("def _casefold_parts(")
+        end = source.index("def _looks_like_traversal", start)
+        source = (source[:start] + source[end:]).replace(
+            "from typing import Iterable",
+            "from legal.evals._core_paths import protected_directory_segment as _contains_forbidden_segment",
+        )
+        rendered = source.encode("utf-8")
+        entrypoint.write_bytes(rendered)
+        digests[relative] = hashlib.sha256(rendered).hexdigest()
+    return digests
 
 
 def _materialize_pack_signatures(app: Path, jurisdiction: str) -> dict[str, str]:
@@ -225,6 +238,10 @@ def _materialize_pack_signatures(app: Path, jurisdiction: str) -> dict[str, str]
         "\nfrom ._core_pack_signatures import PackSignatureError, signable_payload, verify_pack_signature\n"
         "from ._core_pack_signatures import canonical_json as _canonical\n",
     )
+    source = source.replace(
+        "_MAX_PACKS = 100\n",
+        f"_MAX_PACKS = 100\n_PRODUCT_JURISDICTION = {jurisdiction!r}\n",
+    )
     for start_marker, end_marker in (
         ("def _canonical(", "def _digest("),
         ("def signable_payload(", "class JurisdictionPackError("),
@@ -240,6 +257,18 @@ def _materialize_pack_signatures(app: Path, jurisdiction: str) -> dict[str, str]
         "        except PackSignatureError as exc:\n"
         '            blockers.append(f"jurisdiction_pack_{exc}")\n'
     ) + source[end:]
+    source = source.replace(
+        '        if payload is None:\n            raise JurisdictionPackError("jurisdiction_pack_not_found")\n',
+        '        if payload is None:\n            raise JurisdictionPackError("jurisdiction_pack_not_found")\n'
+        '        if payload.get("pack_id") != safe_id:\n'
+        '            raise JurisdictionPackError("jurisdiction_pack_id_mismatch")\n',
+    )
+    source = source.replace(
+        '        state = self._load(tenant, matter)\n        receipt = {',
+        '        if pack.jurisdiction != _PRODUCT_JURISDICTION:\n'
+        '            raise JurisdictionPackError("jurisdiction_pack_product_mismatch")\n'
+        '        state = self._load(tenant, matter)\n        receipt = {',
+    )
     rendered = source.encode("utf-8")
     shared = files("family_law_core").joinpath("pack_signatures.py").read_bytes()
     catalog.write_bytes(rendered)
@@ -318,7 +347,7 @@ def materialize(jurisdiction: str, source_repo: Path, output: Path) -> dict:
         target.write_bytes(content)
         modules[f"legal/{relative}"] = hashlib.sha256(content).hexdigest()
     modules.update(_materialize_health(app, jurisdiction))
-    modules.update(_materialize_eval_root_check(app, jurisdiction))
+    modules.update(_materialize_external_root_checks(app, jurisdiction))
     modules.update(_materialize_pack_signatures(app, jurisdiction))
     receipt = {
         "schema_version": "family-law-core.materialization.v1",

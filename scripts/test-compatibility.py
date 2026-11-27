@@ -23,6 +23,14 @@ COMMON_TESTS = [
     "test_v520_local_request_hardening.py",
     "test_specialist_protected_spans.py",
     "test_chunking_citations_v1.py",
+    "test_v590_document_intelligence.py",
+    "test_pass110_crash_recovery_acceptance.py",
+    "test_v540_draft_provenance.py",
+    "test_pass133_sensitive_clipboard_controls_acceptance.py",
+    "test_pass135_parser_sandbox_acceptance.py",
+    "test_draft_blockers.py",
+    "test_governance_policy_center.py",
+    "test_production_api_gateway.py",
 ]
 
 
@@ -51,14 +59,6 @@ def run(generated: Path, *, full: bool) -> int:
     temp.mkdir()
     profile = work / "profile"
     profile.mkdir()
-    fixtures = work / "fixtures"
-    if full and receipt["jurisdiction"] == "US-ME":
-        # The compact-model tests exercise the real repository-dist boundary.
-        sandbox = app / "dist" / "core-qualification"
-        if sandbox.resolve() != sandbox:
-            raise ValueError("Repository-dist test fixtures must use a direct directory")
-        sandbox.mkdir(parents=True)
-        fixtures = sandbox / "fixtures"
     # Pin the test environment so neither app discovers a real profile, key,
     # provider credential, selected matter, or authority store.
     allowed_env = {
@@ -83,19 +83,37 @@ def run(generated: Path, *, full: bool) -> int:
         "NHFL_VAULT_KEY_ROOT": str(profile / "nhfl-vault"),
         "HF_HUB_OFFLINE": "1",
         "TRANSFORMERS_OFFLINE": "1",
+        "FAMILY_LAW_CORE_TEST_JURISDICTION": receipt["jurisdiction"],
     })
     targets = ["tests"] if full else [f"tests/{name}" for name in COMMON_TESTS]
-    command = [
-        sys.executable, "-B", "-m", "pytest", *targets,
-        f"--basetemp={fixtures}",
-        f"--junitxml={work / 'results.xml'}", "-ra", "--tb=short",
-    ]
+    targets.append(str(ROOT / "scripts/checks/test_pack_activation.py"))
+    pytest = [sys.executable, "-B", "-m", "pytest", "-ra", "--tb=short", "-c", str(app / "pyproject.toml")]
+    commands = [[*pytest, *targets, f"--basetemp={work / 'fixtures'}", f"--junitxml={work / 'results.xml'}"]]
+    if full and receipt["jurisdiction"] == "US-ME":
+        # This suite requires in-repository fixtures. The main suite also
+        # exercises external-root requirements, so run both partitions.
+        sandbox = app / "dist" / "core-qualification"
+        if sandbox.resolve() != sandbox:
+            raise ValueError("Repository-dist test fixtures must use a direct directory")
+        sandbox.mkdir(parents=True)
+        compact = [
+            "tests/test_compact_bert_overlay.py",
+            "tests/test_compact_startup_diagnostic.py",
+            "tests/test_compact_tokenizers_notice.py",
+            "tests/test_ranker_abstention_experiment.py",
+        ]
+        commands[0].extend(f"--ignore={target}" for target in compact)
+        commands.insert(0, [
+            *pytest, *compact, f"--basetemp={sandbox / 'fixtures'}",
+            f"--junitxml={work / 'results-compact-overlay.xml'}",
+        ])
     with (work / "dependencies.json").open("wb") as stream:
         subprocess.run(
             [sys.executable, "-m", "pip", "list", "--format=json"],
             check=True, stdout=stream, cwd=app, env=env,
         )
-    result = subprocess.run(command, cwd=app, env=env, check=False)
+    exit_codes = [subprocess.run(command, cwd=app, env=env, check=False).returncode for command in commands]
+    exit_code = next((code for code in exit_codes if code), 0)
     summary = {
         "scope": "full-regression" if full else "focused-compatibility",
         "materialization_sha256": hashlib.sha256(raw).hexdigest(),
@@ -103,14 +121,15 @@ def run(generated: Path, *, full: bool) -> int:
         "upstream_commit": receipt["upstream_commit"],
         "system": platform.platform(),
         "python": platform.python_version(),
-        "command": command,
-        "exit_code": result.returncode,
+        "commands": commands,
+        "partition_exit_codes": exit_codes,
+        "exit_code": exit_code,
         "product_store_ga_ready": False,
     }
     with (work / "summary.json").open("x", encoding="utf-8") as stream:
         json.dump(summary, stream, indent=2, sort_keys=True)
         stream.write("\n")
-    return result.returncode
+    return exit_code
 
 
 def main() -> int:

@@ -4,13 +4,13 @@ The versioned core package holds common security, document, and evidence code
 used by both state applications. The two applications retain their existing
 package identities, versions, source data, and runtime paths.
 
-The initial migration takes twelve modules that matched byte-for-byte in the
-pinned Maine and New Hampshire Git trees. The materializer copies the canonical
-core code into the original module paths in a disposable app build input. This
-preserves the current imports, serialized names, and installer hooks. Both apps'
-materialization receipts list the same twelve SHA-256 values and a shared strict
-JSON implementation. The durable storage implementation uses each app's
-existing disk reserve environment variable.
+The materializer copies canonical core modules into their original module paths
+in a disposable app build input. This preserves the current imports, serialized
+names, and installer hooks. Both apps' receipts record shared implementations
+including strict JSON, DOCX/PDF baseline extraction, draft provenance, and crash
+recovery. The durable storage implementation uses each app's existing disk
+reserve environment variable. Wheel consumers using the baseline document
+extractor can install the `documents` extra.
 
 Run from this checkout. Both donors must already contain their pinned commits:
 
@@ -47,6 +47,8 @@ component bytes. The existing Maine and New Hampshire jurisdiction catalogs
 use the same declaration and signature verifier as this binding. A signed
 citation profile binds the parser implementation to
 the jurisdiction. Existing parsers are preserved in the two state-pack folders.
+Each product's activation route requires the signed pack ID to match the
+requested ID and rejects a pack signed for a different jurisdiction.
 Product answering and drafting still need to consume that binding and perform
 their existing authority and currentness checks. Independent legal review
 remains required. Separate Windows package and installed-app qualification is

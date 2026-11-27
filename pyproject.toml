@@ -11,6 +11,7 @@ dependencies = ["cryptography>=50,<51"]
 license-files = ["licenses/*"]
 
 [project.optional-dependencies]
+documents = ["pypdf>=6.16.1,<7", "python-docx>=1.2.0,<2"]
 test = ["pytest>=9,<10"]
 
 [project.scripts]
