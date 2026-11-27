@@ -55,6 +55,10 @@ EVAL_ROOT_BLOBS = {
     "US-ME": "9ecbcf4419c9297d80153ae04119b72e3b7db23b",
     "US-NH": "9e85eebf2057bc936c606a919584e79cd6a3c8a3",
 }
+PACK_CATALOG_BLOBS = {
+    "US-ME": "4b69801a8713656bf10bb194cbd79c418bf62f1d",
+    "US-NH": "e5d97f7b0b37bca5ed401c1be629af19a4a29c09",
+}
 
 
 def _git_blob_id(payload: bytes) -> str:
@@ -202,6 +206,50 @@ def _materialize_eval_root_check(app: Path, jurisdiction: str) -> dict[str, str]
     }
 
 
+def _materialize_pack_signatures(app: Path, jurisdiction: str) -> dict[str, str]:
+    relative = Path("legal/jurisdiction")
+    catalog = app / relative / "packs.py"
+    original = catalog.read_bytes()
+    if _git_blob_id(original) != PACK_CATALOG_BLOBS[jurisdiction]:
+        raise ValueError("Unapproved donor change in jurisdiction pack catalog")
+    source = original.decode("utf-8")
+    for old in (
+        "import json\n",
+        "from cryptography.exceptions import InvalidSignature\n",
+        "from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey\n",
+    ):
+        source = source.replace(old, "")
+    source = source.replace(
+        "from legal.security.strict_json import strict_json_load_path\n",
+        "from legal.security.strict_json import strict_json_load_path\n"
+        "\nfrom ._core_pack_signatures import PackSignatureError, signable_payload, verify_pack_signature\n"
+        "from ._core_pack_signatures import canonical_json as _canonical\n",
+    )
+    for start_marker, end_marker in (
+        ("def _canonical(", "def _digest("),
+        ("def signable_payload(", "class JurisdictionPackError("),
+    ):
+        start = source.index(start_marker)
+        end = source.index(end_marker, start)
+        source = source[:start] + source[end:]
+    start = source.index('        signature = pack.get("signature")')
+    end = source.index("        return not blockers, blockers", start)
+    source = source[:start] + (
+        "        try:\n"
+        "            verify_pack_signature(pack, keys)\n"
+        "        except PackSignatureError as exc:\n"
+        '            blockers.append(f"jurisdiction_pack_{exc}")\n'
+    ) + source[end:]
+    rendered = source.encode("utf-8")
+    shared = files("family_law_core").joinpath("pack_signatures.py").read_bytes()
+    catalog.write_bytes(rendered)
+    (app / relative / "_core_pack_signatures.py").write_bytes(shared)
+    return {
+        (relative / "packs.py").as_posix(): hashlib.sha256(rendered).hexdigest(),
+        (relative / "_core_pack_signatures.py").as_posix(): hashlib.sha256(shared).hexdigest(),
+    }
+
+
 def materialize(jurisdiction: str, source_repo: Path, output: Path) -> dict:
     product = PRODUCTS[jurisdiction]
     source_repo = source_repo.resolve(strict=True)
@@ -271,6 +319,7 @@ def materialize(jurisdiction: str, source_repo: Path, output: Path) -> dict:
         modules[f"legal/{relative}"] = hashlib.sha256(content).hexdigest()
     modules.update(_materialize_health(app, jurisdiction))
     modules.update(_materialize_eval_root_check(app, jurisdiction))
+    modules.update(_materialize_pack_signatures(app, jurisdiction))
     receipt = {
         "schema_version": "family-law-core.materialization.v1",
         "jurisdiction": jurisdiction,

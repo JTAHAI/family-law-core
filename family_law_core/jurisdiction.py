@@ -2,17 +2,17 @@
 
 from __future__ import annotations
 
-import base64
 import hashlib
-import json
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 
-from cryptography.exceptions import InvalidSignature
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-
+from family_law_core.pack_signatures import (
+    PackSignatureError,
+    canonical_json,
+    verify_pack_signature,
+)
 from family_law_core.security.strict_json import StrictJSONError, strict_json_loads
 
 COMPONENTS = frozenset({
@@ -31,10 +31,6 @@ _HASH = re.compile(r"[0-9a-f]{64}")
 
 class PackBindingError(ValueError):
     """A pack or matter selection could not be bound to its claimed content."""
-
-
-def _canonical(value: object) -> bytes:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
 
 
 def _decode_manifest(raw: bytes) -> dict:
@@ -109,25 +105,13 @@ def bind_jurisdiction(
     ):
         raise PackBindingError("pack_component_hashes_invalid")
 
-    signature = pack.get("signature")
-    if not isinstance(signature, dict) or set(signature) != {"key_id", "signature"}:
-        raise PackBindingError("pack_signature_invalid")
-    key_id = signature["key_id"]
-    if not isinstance(key_id, str) or key_id not in trusted_keys:
-        raise PackBindingError("pack_signer_untrusted")
-    declaration = {
-        name: pack[name] for name in (
-            "schema_version", "pack_id", "jurisdiction", "version", "components", "controls",
-        )
-    }
-    declaration["reference_only"] = False
     try:
-        pubkey = Ed25519PublicKey.from_public_bytes(trusted_keys[key_id])
-        pubkey.verify(base64.b64decode(signature["signature"], validate=True), _canonical(declaration))
-    except (TypeError, ValueError, InvalidSignature) as exc:
-        raise PackBindingError("pack_signature_invalid") from exc
+        verify_pack_signature(pack, trusted_keys)
+    except PackSignatureError as exc:
+        code = "pack_signer_untrusted" if str(exc) == "signing_key_untrusted" else "pack_signature_invalid"
+        raise PackBindingError(code) from exc
 
-    manifest_hash = hashlib.sha256(_canonical(hashes)).hexdigest()
+    manifest_hash = hashlib.sha256(canonical_json(hashes)).hexdigest()
     if (
         selection.get("pack_id") != pack_id or selection.get("version") != version
         or selection.get("jurisdiction") != expected_jurisdiction

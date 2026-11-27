@@ -43,7 +43,9 @@ python scripts/export-portable.py --package dist/compatibility/nh/app/dist/core-
 
 The shared jurisdiction verifier accepts an authenticated matter's existing
 selection, the expected jurisdiction, a trusted signing key, and the exact
-component bytes. A signed citation profile binds the parser implementation to
+component bytes. The existing Maine and New Hampshire jurisdiction catalogs
+use the same declaration and signature verifier as this binding. A signed
+citation profile binds the parser implementation to
 the jurisdiction. Existing parsers are preserved in the two state-pack folders.
 Product answering and drafting still need to consume that binding and perform
 their existing authority and currentness checks. Independent legal review

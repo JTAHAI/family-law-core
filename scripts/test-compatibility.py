@@ -51,6 +51,14 @@ def run(generated: Path, *, full: bool) -> int:
     temp.mkdir()
     profile = work / "profile"
     profile.mkdir()
+    fixtures = work / "fixtures"
+    if full and receipt["jurisdiction"] == "US-ME":
+        # The compact-model tests exercise the real repository-dist boundary.
+        sandbox = app / "dist" / "core-qualification"
+        if sandbox.resolve() != sandbox:
+            raise ValueError("Repository-dist test fixtures must use a direct directory")
+        sandbox.mkdir(parents=True)
+        fixtures = sandbox / "fixtures"
     # Pin the test environment so neither app discovers a real profile, key,
     # provider credential, selected matter, or authority store.
     allowed_env = {
@@ -79,7 +87,7 @@ def run(generated: Path, *, full: bool) -> int:
     targets = ["tests"] if full else [f"tests/{name}" for name in COMMON_TESTS]
     command = [
         sys.executable, "-B", "-m", "pytest", *targets,
-        f"--basetemp={work / 'fixtures'}",
+        f"--basetemp={fixtures}",
         f"--junitxml={work / 'results.xml'}", "-ra", "--tb=short",
     ]
     with (work / "dependencies.json").open("wb") as stream:

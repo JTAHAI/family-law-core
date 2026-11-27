@@ -11,6 +11,11 @@ from family_law_core.jurisdiction import (
     PackBindingError,
     bind_jurisdiction,
 )
+from family_law_core.pack_signatures import (
+    PackSignatureError,
+    signable_payload,
+    verify_pack_signature,
+)
 from family_law_core.state_packs import citation_adapter_bytes, parse_citations
 
 
@@ -120,6 +125,22 @@ def test_reference_and_duplicate_keys_are_rejected():
     args["signed_manifest"] = b'{"jurisdiction":"US-ME","jurisdiction":"US-NH"}'
     with pytest.raises(PackBindingError, match="pack_manifest_invalid"):
         bind_jurisdiction(**args)
+
+
+def test_live_catalog_and_binding_share_the_detached_signature_protocol():
+    args = fixture_pack()
+    pack = json.loads(args["signed_manifest"])
+    keys = {name: base64.b64encode(key).decode("ascii") for name, key in args["trusted_keys"].items()}
+    declaration = {name: value for name, value in pack.items() if name != "signature"}
+    assert signable_payload(pack) == canonical(declaration)
+    verify_pack_signature(pack, keys)
+    pack["signature"]["key_id"] = "unknown"
+    with pytest.raises(PackSignatureError, match="signing_key_untrusted"):
+        verify_pack_signature(pack, keys)
+    pack["signature"]["key_id"] = "fixture"
+    pack["signature"]["signature"] += "x"
+    with pytest.raises(PackSignatureError, match="signature_invalid"):
+        verify_pack_signature(pack, keys)
 
 
 @pytest.mark.parametrize("state,kind", [("US-ME", "maine_statute"), ("US-NH", "nh_statute")])
