@@ -72,6 +72,29 @@ A failed optional test blocks the engineering gate even if the SDK reports
 an overall pass. The recorded package hash distinguishes a QA identity from
 the unsigned candidate.
 
+**Qualify sealed Windows candidates** runs both existing MSIX files on fresh
+hosted workers. Its matrix pins the digest of each draft release asset. A rerun
+preserves native XML and individual install receipts even when WACK fails.
+
+For a Windows client run, provision a fresh offline Hyper-V Windows 11 VM
+named `FamilyLawCore-QA-*` with the Windows SDK packaging tools and App
+Certification Kit. Take a checkpoint with an administrator signed in. Start
+each product from that checkpoint and run the following in the elevated guest
+desktop. Supply the original candidate digest from its build receipt.
+
+```powershell
+./scripts/test-client-windows.ps1 -Jurisdiction US-NH -Package $candidate -Sha256 $sha256 -Work C:/FLQ/run
+```
+
+Copy the guest's `evidence/` directory and `isolated-qa.msix` to the test
+workspace. Run the verifier from the repository root. It checks the original
+and test-signed package block maps, recorded installation, cleanup, identities,
+digests and every native WACK result. A blocked result exits with code 1.
+
+```powershell
+python -B -m scripts.checks.verify_client_qualification --jurisdiction US-NH --candidate $candidate --qa dist/run/isolated-qa.msix --evidence dist/run/evidence --output dist/run/verified.json
+```
+
 ## Develop and inspect a state pack
 
 The core accepts the 50 US state identifiers. Maine and New Hampshire have
