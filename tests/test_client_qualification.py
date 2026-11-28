@@ -48,16 +48,18 @@ def test_client_hashes_long_installed_file_paths(tmp_path):
 
 
 @pytest.mark.parametrize("changed_payload", [None, "new_block_map", "original_block_map", "manifest"])
-def test_client_native_result_requires_candidate_payload_equivalence(tmp_path, changed_payload):
+@pytest.mark.parametrize("diagnostic_package", [False, True])
+def test_client_native_result_requires_candidate_payload_equivalence(tmp_path, changed_payload, diagnostic_package):
     product = PRODUCTS["US-NH"]
     state = "US-NH"
     qa_name = product.package_identity + ".Q"
+    input_name = "NHFamilyLawLLM.LocalQA" if diagnostic_package else product.package_identity
     candidate = tmp_path / "original.msix"
     qa = tmp_path / "qa.msix"
     engine_files = {"ocr": ("store/tesseract/tesseract.exe", b"fictional ocr binary"),
                     "transcription": ("store/whisper/whisper-cli.exe", b"fictional speech binary")}
     for is_qa, package in ((False, candidate), (True, qa)):
-        name = qa_name if is_qa else product.package_identity
+        name = qa_name if is_qa else input_name
         publisher = "CN=FamilyLawCore.DisposableQA." + "a" * 32 if is_qa else "CN=fixture"
         manifest = (f'<Package><Identity Name="{name}" Version="{product.package_version}" '
                     f'ProcessorArchitecture="x64" Publisher="{publisher}" />'
@@ -82,6 +84,9 @@ def test_client_native_result_requires_candidate_payload_equivalence(tmp_path, c
                "qa_sha256": hashlib.sha256(qa.read_bytes()).hexdigest(), "qa_identity": qa_name,
                "jurisdiction": state, "wack_execution": "completed", "session_id": 1,
                "cleanup": True, "lifecycle": "pass", "verified_payload_files": 3}
+    if diagnostic_package:
+        receipt.update(diagnostic_package=True, input_identity=input_name)
+    qualification_mode = {"diagnostic_package": diagnostic_package}
     (tmp_path / "client.json").write_text(json.dumps(receipt))
     report_path = tmp_path / "native-report.xml"
     digest = hashlib.sha256(b"fixture").hexdigest()
@@ -108,9 +113,9 @@ def test_client_native_result_requires_candidate_payload_equivalence(tmp_path, c
         '</Files></StaticProperties></Program></Installed_Programs></APPLICATIONS></REPORT>')
     if changed_payload:
         with pytest.raises(ValueError, match="payload mismatch|manifest change"):
-            verify(state, candidate, qa, tmp_path)
+            verify(state, candidate, qa, tmp_path, **qualification_mode)
     else:
-        result = verify(state, candidate, qa, tmp_path)
+        result = verify(state, candidate, qa, tmp_path, **qualification_mode)
         assert result["installed_lifecycle_passed"] and result["payload_members_matched"] == 3
         assert result["status"] == "blocked" and not result["microsoft_certified"]
         assert result["native_wack"]["blockers"] == ["wack_failures_present"]
@@ -120,14 +125,14 @@ def test_client_native_result_requires_candidate_payload_equivalence(tmp_path, c
         ):
             receipt["wack_report_sha256"] = recorded_digest
             (tmp_path / "client.json").write_text(json.dumps(receipt))
-            result = verify(state, candidate, qa, tmp_path)
+            result = verify(state, candidate, qa, tmp_path, **qualification_mode)
             assert result["native_wack"]["status"] == "pass"
             assert result["native_report_bound"] is passed
             assert result["status"] == "blocked"
             assert result["offline_engines_passed"] is None
         receipt["offline_engines_requested"] = True
         (tmp_path / "client.json").write_text(json.dumps(receipt))
-        result = verify(state, candidate, qa, tmp_path)
+        result = verify(state, candidate, qa, tmp_path, **qualification_mode)
         assert result["offline_engines_passed"] is False
         assert result["installed_lifecycle_passed"] is True
         assert result["status"] == "blocked"
@@ -137,6 +142,8 @@ def test_client_native_result_requires_candidate_payload_equivalence(tmp_path, c
                for engine, (_, data) in engine_files.items()},
         }
         (tmp_path / "client.json").write_text(json.dumps(receipt))
-        result = verify(state, candidate, qa, tmp_path)
+        result = verify(state, candidate, qa, tmp_path, **qualification_mode)
         assert result["offline_engines_passed"] is True
-        assert result["status"] == "pass"
+        assert result["status"] == ("diagnostic_pass" if diagnostic_package else "pass")
+        with pytest.raises(ValueError, match="qualification mode"):
+            verify(state, candidate, qa, tmp_path, diagnostic_package=not diagnostic_package)

@@ -5,7 +5,8 @@ param(
     [Parameter(Mandatory)][string]$Package,
     [Parameter(Mandatory)][ValidatePattern('^[0-9a-fA-F]{64}$')][string]$Sha256,
     [Parameter(Mandatory)][string]$Work,
-    [string]$OfflineFixtures
+    [string]$OfflineFixtures,
+    [switch]$DiagnosticPackage
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -35,12 +36,16 @@ if (Test-Path -LiteralPath $Work) { throw 'Each candidate requires a fresh outpu
 $work = (New-Item -ItemType Directory -Path $Work).FullName
 $out = (New-Item -ItemType Directory -Path (Join-Path $work 'evidence')).FullName
 $expectedName = if ($Jurisdiction -eq 'US-NH') {'TAHAIWebServices.NewHampshireFamilyLawLLM'} else {'TAHAIWebServices.MaineFamilyLawLLM'}
+$inputName = if ($DiagnosticPackage) {
+    if ($Jurisdiction -eq 'US-NH') {'NHFamilyLawLLM.LocalQA'} else {'MaineFamilyLawLLM.LocalQA'}
+} else { $expectedName }
 $qaName = $expectedName + '.Q'
 if ((Get-AppxPackage -Name $expectedName) -or (Get-AppxPackage -Name $qaName)) {
     throw 'The candidate identities must be absent before the clean installation.'
 }
 $report = [ordered]@{status='blocked'; jurisdiction=$Jurisdiction; candidate_sha256=$Sha256.ToLowerInvariant();
     os=$os.Caption; build=$os.BuildNumber; session_id=$session; vm=$vm; qa_identity=$qaName;
+    input_identity=$inputName; diagnostic_package=[bool]$DiagnosticPackage;
     lifecycle='pending'; wack_execution='not_run'; cleanup=$false; microsoft_certified=$false;
     offline_engines_requested=[bool]$OfflineFixtures}
 function Save-Receipt {
@@ -140,7 +145,7 @@ try {
     if ($LASTEXITCODE) { throw 'Candidate unpack failed.' }
     $manifestPath = Join-Path $payload 'AppxManifest.xml'
     [xml]$manifest = Get-Content -Raw -LiteralPath $manifestPath
-    if ($manifest.Package.Identity.Name -cne $expectedName) { throw 'Candidate identity mismatch.' }
+    if ($manifest.Package.Identity.Name -cne $inputName) { throw 'Candidate identity mismatch.' }
     $apps = @($manifest.SelectNodes("//*[local-name()='Applications']/*[local-name()='Application']"))
     if ($apps.Count -ne 1) { throw 'Expected one desktop application.' }
     $app = $apps[0]

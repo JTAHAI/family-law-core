@@ -55,7 +55,7 @@ def _package(path: Path):
             return digest, manifest, (payload, actual), signed
 
 
-def verify(state: str, candidate: Path, qa: Path, evidence: Path) -> dict:
+def verify(state: str, candidate: Path, qa: Path, evidence: Path, *, diagnostic_package: bool = False) -> dict:
     report = json.loads((evidence / "client.json").read_text(encoding="utf-8-sig"))
     product = PRODUCTS[state]
     original_hash, original_manifest, payload, original_signed = _package(candidate)
@@ -63,10 +63,16 @@ def verify(state: str, candidate: Path, qa: Path, evidence: Path) -> dict:
     original_node, = original_manifest.findall("{*}Identity")
     qa_node, = qa_manifest.findall("{*}Identity")
     original, identity = original_node.attrib, qa_node.attrib
+    input_name = product.package_identity
+    if diagnostic_package:
+        input_name = {"US-ME": "MaineFamilyLawLLM.LocalQA", "US-NH": "NHFamilyLawLLM.LocalQA"}[state]
+    if (report.get("diagnostic_package", False) is not diagnostic_package
+            or report.get("input_identity", None if diagnostic_package else input_name) != input_name):
+        raise ValueError("Client receipt does not match the requested qualification mode")
     blocks, actual = payload
     if (original_signed or not signed or not blocks or payload != installed_payload
-            or original["Name"] != product.package_identity or original["Version"] != product.package_version
-            or identity["Name"] != original["Name"] + ".Q" or identity["Version"] != original["Version"]
+            or original["Name"] != input_name or original["Version"] != product.package_version
+            or identity["Name"] != product.package_identity + ".Q" or identity["Version"] != original["Version"]
             or identity["ProcessorArchitecture"] != original["ProcessorArchitecture"]
             or not re.fullmatch(r"CN=FamilyLawCore\.DisposableQA\.[0-9a-f]{32}", identity["Publisher"])
             or report["candidate_sha256"] != original_hash or report["qa_sha256"] != qa_hash
@@ -101,8 +107,12 @@ def verify(state: str, candidate: Path, qa: Path, evidence: Path) -> dict:
                  and report.get("verified_payload_files") == len(actual) and report["session_id"] > 0)
     passed = (lifecycle and offline_engines_passed is True and native_report_bound
               and native["status"] == "pass")
-    return {"status": "pass" if passed else "blocked",
+    status = "blocked"
+    if passed:
+        status = "diagnostic_pass" if diagnostic_package else "pass"
+    return {"status": status,
             "candidate_sha256": original_hash, "qa_sha256": qa_hash, "jurisdiction": state,
+            "diagnostic_package": diagnostic_package,
             "payload_members_matched": len(actual), "installed_lifecycle_passed": lifecycle,
             "offline_engines_passed": offline_engines_passed,
             "native_report_bound": native_report_bound,
@@ -112,11 +122,14 @@ def verify(state: str, candidate: Path, qa: Path, evidence: Path) -> dict:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--jurisdiction", choices=PRODUCTS, required=True)
+    parser.add_argument("--diagnostic-package", action="store_true",
+                        help="Verify local QA evidence. A passing diagnostic cannot certify a Store candidate.")
     for name in ("candidate", "qa", "evidence", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
     args = parser.parse_args()
-    result = verify(args.jurisdiction, args.candidate, args.qa, args.evidence)
+    result = verify(args.jurisdiction, args.candidate, args.qa, args.evidence,
+                    diagnostic_package=args.diagnostic_package)
     with args.output.open("x", encoding="utf-8") as stream:
         json.dump(result, stream, indent=2)
         stream.write("\n")
-    raise SystemExit(0 if result["status"] == "pass" else 1)
+    raise SystemExit(0 if result["status"] in {"pass", "diagnostic_pass"} else 1)
