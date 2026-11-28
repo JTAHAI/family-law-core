@@ -70,8 +70,10 @@ MODEL_ROOT_BLOBS = {
 }
 MAINE_MODEL_PATCH_OUTPUTS = {
     "app/api/routes/models.py": "831e90094b23b20b3af59b51b433028846fd9b98",
+    "app/store_entrypoint.py": "e20136569a3722af3eccf3d1edb3bd673a209039",
     "legal/model_orchestration/store.py": MODEL_ROOT_BLOBS["US-ME"],
     "tests/test_production_api_gateway.py": "949c3b5f787c806c457b7f19b3ce6459fc210af9",
+    "tests/test_store_packaging.py": "874aa67d28ff2857fee6661a396e986e3af7a432",
     "tests/test_v650_local_intelligence_control_center.py": "fdb0bed10a0bca65d50f016b1ab0cbd33a70e559",
 }
 PACK_CATALOG_BLOBS = {
@@ -242,7 +244,7 @@ def _apply_maine_model_patch(app: Path) -> dict[str, str]:
     for relative, expected in MAINE_MODEL_PATCH_OUTPUTS.items():
         content = (app / relative).read_bytes()
         if _git_blob_id(content) != expected:
-            raise ValueError(f"Maine model store patch differs at {relative}")
+            raise ValueError(f"Maine service and model store patch differs at {relative}")
         digests[relative] = hashlib.sha256(content).hexdigest()
     return digests
 

@@ -47,6 +47,58 @@ index 86f1e1da9978031e3b5f3708e2225f1b43a2bf68..831e90094b23b20b3af59b51b4330288
      return review_response(
          "GET /api/hardware/profile", "hardware_profile", _sanitize_payload(payload)
      )
+diff --git a/app/store_entrypoint.py b/app/store_entrypoint.py
+index d71866e8ec85333eb831fb473b5e7c6830ef72b7..e20136569a3722af3eccf3d1edb3bd673a209039 100644
+--- a/app/store_entrypoint.py
++++ b/app/store_entrypoint.py
+@@ -62,7 +62,6 @@ def _run_smoke_workflow(output_path: Path | None = None) -> dict[str, object]:
+     # pass MFL_RUNTIME_MODE=source so their loopback state cannot collide with
+     # an installed package.
+     context = configure_runtime_environment(build_runtime_context())
+-    service = ensure_local_service(context)
+     from maine_family_law_llm.case_corpus_builder import create_sample_case_build
+     from maine_family_law_llm.local_corpus_index import local_ocr_engine_status
+
+@@ -77,16 +76,21 @@ def _run_smoke_workflow(output_path: Path | None = None) -> dict[str, object]:
+         output_root=smoke_case_root.parent,
+         case_name="Store Smoke Example Family Matter",
+     )
+-    answer_payload = _post_json(
+-        service.url + "api/ask",
+-        {
+-            "question": (
+-                "What Maine sources should I check before drafting a parental rights motion?"
+-            ),
+-            "answer_style": "plain_language",
+-            "matter_context": "",
+-        },
+-    )
++    service = ensure_local_service(context)
++    try:
++        answer_payload = _post_json(
++            service.url + "api/ask",
++            {
++                "question": (
++                    "What Maine sources should I check before drafting a parental rights motion?"
++                ),
++                "answer_style": "plain_language",
++                "matter_context": "",
++            },
++        )
++    finally:
++        if service.started_now:
++            stop_local_service(context)
+     links = local_about_links(context)
+     ocr_engine = local_ocr_engine_status()
+     result = {
+@@ -112,7 +116,6 @@ def _run_smoke_workflow(output_path: Path | None = None) -> dict[str, object]:
+     if output_path is not None:
+         output_path.parent.mkdir(parents=True, exist_ok=True)
+         output_path.write_text(json.dumps(result, indent=2, sort_keys=True), encoding="utf-8")
+-    stop_local_service(context)
+     return result
+
+
 diff --git a/legal/model_orchestration/store.py b/legal/model_orchestration/store.py
 index 3517ae757a208d9a0fcd5e2dd51a9983d8e529cf..219ce68771bec559d99a087efa23586e7a218e55 100644
 --- a/legal/model_orchestration/store.py
@@ -193,6 +245,52 @@ index 28a39995c73b7002a5eeb998b50b511104a79936..949c3b5f787c806c457b7f19b3ce6459
 +        "error": "model_control_unavailable", "review_required": True,
 +    }
 +    assert not store.exists()
+diff --git a/tests/test_store_packaging.py b/tests/test_store_packaging.py
+index adb22ec4e899b9ebcff469c3a91cb1e57845e802..874aa67d28ff2857fee6661a396e986e3af7a432 100644
+--- a/tests/test_store_packaging.py
++++ b/tests/test_store_packaging.py
+@@ -5,8 +5,11 @@ import os
+ import importlib.util
+ import zipfile
+ from pathlib import Path
++from types import SimpleNamespace
+ from xml.etree import ElementTree
+
++import pytest
++
+
+ REPO_ROOT = Path(__file__).resolve().parents[1]
+
+@@ -237,6 +240,29 @@ def test_store_smoke_workflow_reports_actual_bundle_boundary(tmp_path, monkeypat
+     assert payload["external_data_boundary_verification"] is expected_external
+
+
++@pytest.mark.parametrize("started_now", [True, False])
++def test_store_smoke_request_failure_only_stops_its_own_service(tmp_path, monkeypatch, started_now):
++    from app import store_entrypoint as entry
++    from maine_family_law_llm import case_corpus_builder
++
++    context = SimpleNamespace(runtime_data_root=tmp_path, bundle_root=tmp_path / "bundle")
++    service = SimpleNamespace(url="http://127.0.0.1:8000/", started_now=started_now)
++    stopped = []
++    monkeypatch.setattr(entry, "build_runtime_context", lambda: context)
++    monkeypatch.setattr(entry, "configure_runtime_environment", lambda ctx: ctx)
++    monkeypatch.setattr(case_corpus_builder, "create_sample_case_build", lambda *a, **kw: object())
++    monkeypatch.setattr(entry, "ensure_local_service", lambda ctx: service)
++    monkeypatch.setattr(entry, "stop_local_service", stopped.append)
++
++    def unavailable(*args):
++        raise OSError("synthetic request failure")
++
++    monkeypatch.setattr(entry, "_post_json", unavailable)
++    with pytest.raises(OSError, match="synthetic request failure"):
++        entry._run_smoke_workflow()
++    assert stopped == ([context] if started_now else [])
++
++
+ def test_uninstall_script_does_not_delete_user_external_case_folders() -> None:
+     script = (REPO_ROOT / "scripts" / "uninstall-test-msix.ps1").read_text(encoding="utf-8")
+     assert "Remove-AppxPackage" in script
 diff --git a/tests/test_v650_local_intelligence_control_center.py b/tests/test_v650_local_intelligence_control_center.py
 index aacf8217340064c84990a4a44819f37b0b433c21..fdb0bed10a0bca65d50f016b1ab0cbd33a70e559 100644
 --- a/tests/test_v650_local_intelligence_control_center.py
