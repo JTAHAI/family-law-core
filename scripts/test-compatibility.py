@@ -108,7 +108,8 @@ def run(generated: Path, *, full: bool) -> int:
     targets.append(str(ROOT / "scripts/checks/test_pack_activation.py"))
     targets.append(str(ROOT / "scripts/checks/test_selected_pack_chat.py"))
     pytest = [sys.executable, "-B", "-m", "pytest", "-ra", "--tb=short", "-c", str(app / "pyproject.toml")]
-    commands = [[*pytest, *targets, f"--basetemp={work / 'fixtures'}", f"--junitxml={work / 'results.xml'}"]]
+    primary = [*pytest, *targets, f"--basetemp={work / 'fixtures'}", f"--junitxml={work / 'results.xml'}"]
+    commands = [primary]
     if full and receipt["jurisdiction"] == "US-ME":
         # This suite requires in-repository fixtures. The main suite also
         # exercises external-root requirements, so run both partitions.
@@ -122,10 +123,23 @@ def run(generated: Path, *, full: bool) -> int:
             "tests/test_compact_tokenizers_notice.py",
             "tests/test_ranker_abstention_experiment.py",
         ]
-        commands[0].extend(f"--ignore={target}" for target in compact)
+        primary.extend(f"--ignore={target}" for target in compact)
         commands.insert(0, [
             *pytest, *compact, f"--basetemp={sandbox / 'fixtures'}",
             f"--junitxml={work / 'results-compact-overlay.xml'}",
+        ])
+    if os.name == "nt":
+        # Give the native PowerShell workspace and identity tests a fresh
+        # process before the full app suite exercises model and UI workers.
+        windows_boundaries = [
+            "tests/test_store_build_workspace.py",
+            "tests/test_ga_release_pipeline_safety.py",
+        ]
+        if full:
+            primary.extend(f"--ignore={target}" for target in windows_boundaries)
+        commands.insert(0, [
+            *pytest, *windows_boundaries, f"--basetemp={work / 'windows-boundaries-fixtures'}",
+            f"--junitxml={work / 'results-windows-boundaries.xml'}",
         ])
     with (work / "dependencies.json").open("wb") as stream:
         subprocess.run(
