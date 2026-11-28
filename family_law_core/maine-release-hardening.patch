@@ -364,7 +364,7 @@ diff --git a/tests/test_v540_local_agent_api_ui.py b/tests/test_v540_local_agent
          provider_id = "curated_ollama_reasoning"
          model_name = "qwen3:4b"
 diff --git a/legal/productivity/workbench.py b/legal/productivity/workbench.py
-index b39da81a4acffc18033fdf0645d4f898b23bfee2..b248051cc1f9a5116fd894373e2744323bae473a 100644
+index b39da81a4acffc18033fdf0645d4f898b23bfee2..132e3dc894ceda4aef1c07aee1b7ae4de54a64a8 100644
 --- a/legal/productivity/workbench.py
 +++ b/legal/productivity/workbench.py
 @@ -17,6 +17,7 @@ import uuid
@@ -375,7 +375,22 @@ index b39da81a4acffc18033fdf0645d4f898b23bfee2..b248051cc1f9a5116fd894373e274432
  from typing import Any
 
  from legal.model_orchestration.hardware import profile_hardware
-@@ -1083,30 +1084,41 @@ class ProductivitySuiteStore:
+@@ -879,10 +880,11 @@ class ProductivitySuiteStore:
+                     referenced_chunks.add(digest)
+                 except ProductivitySuiteError as exc:
+                     blockers.append(exc.code)
+-            if len(assembled) != int(row.get("size") or -1) or _digest(bytes(assembled)) != str(row.get("sha256") or ""):
++            size = row.get("size")
++            if type(size) is not int or len(assembled) != size or _digest(bytes(assembled)) != str(row.get("sha256") or ""):
+                 blockers.append("backup_file_integrity_failed")
+-        expected_count = int(package.get("file_count") or -1)
+-        if expected_count != len(files):
++        expected_count = package.get("file_count")
++        if type(expected_count) is not int or expected_count != len(files):
+             blockers.append("backup_file_count_mismatch")
+         return {
+             "status": "pass" if not blockers else "blocked",
+@@ -1083,30 +1085,41 @@ class ProductivitySuiteStore:
          verification = self.verify_backup(safe_backup_id)
          if verification["status"] != "pass":
              raise ProductivitySuiteError("backup_integrity_failed", status_code=409)
@@ -442,10 +457,10 @@ index b39da81a4acffc18033fdf0645d4f898b23bfee2..b248051cc1f9a5116fd894373e274432
          receipt = {
              "backup_id": safe_backup_id,
 diff --git a/tests/test_pass151_incremental_encrypted_backups_acceptance.py b/tests/test_pass151_incremental_encrypted_backups_acceptance.py
-index 85c59f61259449eccb7892a6cb6cbd0bd30c2370..975544972e43f73e3fe253c05aae2f8dec7e35f4 100644
+index 85c59f61259449eccb7892a6cb6cbd0bd30c2370..31dabcfdac7916c1eb5fb64407866bb8b87581a3 100644
 --- a/tests/test_pass151_incremental_encrypted_backups_acceptance.py
 +++ b/tests/test_pass151_incremental_encrypted_backups_acceptance.py
-@@ -21,6 +21,40 @@ def _headers() -> dict[str, str]:
+@@ -21,6 +21,42 @@ def _headers() -> dict[str, str]:
      }
 
 
@@ -456,6 +471,7 @@ index 85c59f61259449eccb7892a6cb6cbd0bd30c2370..975544972e43f73e3fe253c05aae2f8d
 +    matter.mkdir()
 +    (matter / "first.txt").write_text("first fictional record", encoding="utf-8")
 +    (matter / "second.txt").write_text("second fictional record", encoding="utf-8")
++    (matter / "empty.txt").touch()
 +    backup_root = tmp_path / "external-backups"
 +    monkeypatch.setenv("MFL_BACKUP_ROOT", str(backup_root))
 +    store = ProductivitySuiteStore(matter, encryption_key="fictional-backup-key")
@@ -480,6 +496,7 @@ index 85c59f61259449eccb7892a6cb6cbd0bd30c2370..975544972e43f73e3fe253c05aae2f8d
 +
 +    receipt = store.restore_backup(backup_id, {"confirmed": True})
 +    assert receipt["live_matter_overwritten"] is False
++    assert (recovered / "empty.txt").read_bytes() == b""
 +    assert (recovered / "second.txt").read_text(encoding="utf-8") == "second fictional record"
 +
 +
