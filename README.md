@@ -24,6 +24,8 @@ python scripts/test-compatibility.py dist/compatibility/nh
 ```
 
 Each output contains `app/` and a separate `materialization.json` receipt.
+The shared wheel carries the 50-state registry. The generated desktop
+application carries only its own registry entry and citation parser.
 The materializer reads committed Git objects. Use a new output directory on
 each run. Build intermediates and test data belong under `dist/`.
 The compatibility runner checks the recorded module hashes before exercising
@@ -50,15 +52,25 @@ citation profile binds the parser implementation to
 the jurisdiction. Existing parsers are preserved in the two state-pack folders.
 Each product's activation route requires the signed pack ID to match the
 requested ID and rejects a pack signed for a different jurisdiction.
-The two generated desktop products offer an explicit selected-pack citation
-lookup in the jurisdiction-pack control. Enter the matter ID used at activation
-and enable lookup before sending the chat question. Each request checks the
+Both generated desktop products expose **State pack** beside the chat send
+button. Enter a matter ID and a provisioned pack ID, select the pack, enable
+lookup and return to chat. Escape closes the dialog and restores keyboard
+focus. The same control is available in the release panel. Each request checks the
 tenant's encrypted selection, current trust keys, component bytes, source
 snapshot and signed date window. The HTTP and streaming chat routes use the
 same lookup. An explicitly scoped request to an unsupported JSON mutation route
 is blocked. Ordinary unscoped product workflows still use their existing state
 implementations. Drafting, calculations, and filing exports need qualified
 state-specific integrations before they can consume selected packs.
+
+The Windows build workflow exercises the unpacked package, keyboard access to
+pack selection, chat streaming and a changed-source refusal. Its hosted
+qualification step also runs the product's isolated install checks and native
+WACK. The shared reader checks the native report's application identity,
+version, full-run status and individual results against the tested MSIX.
+A failed optional test blocks the engineering gate even if the SDK reports
+an overall pass. The recorded package hash distinguishes a QA identity from
+the unsigned candidate.
 
 ## Develop and inspect a state pack
 

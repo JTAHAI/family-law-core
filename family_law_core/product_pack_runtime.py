@@ -4,6 +4,9 @@ import hashlib
 from importlib.resources import files
 from pathlib import Path
 
+from family_law_core.state_packs import ADAPTERS
+from family_law_core.states import STATES
+
 
 def _replace(source: str, old: str, new: str) -> str:
     if source.count(old) != 1:
@@ -22,11 +25,19 @@ def install_pack_runtime(app: Path, product: str, jurisdiction: str, adapter: st
 
     package = files("family_law_core")
     for relative in (
-        "__init__.py", "states.py", "jurisdiction.py", "pack_workspace.py", "pack_signatures.py",
+        "__init__.py", "jurisdiction.py", "pack_workspace.py", "pack_signatures.py",
         "source_lookup.py", "pack_scope.py", "state_packs/__init__.py", f"state_packs/{adapter}/citation_parser.py",
         "security/strict_json.py", "security/durable_io.py",
     ):
         write(app / "family_law_core" / relative, package.joinpath(*relative.split("/")).read_bytes())
+    # Desktop editions can only activate their own jurisdiction. Include just
+    # that product's state name and native adapter in its packaged registry.
+    local_states = {jurisdiction: STATES[jurisdiction]}
+    local_adapters = {jurisdiction: ADAPTERS[jurisdiction]}
+    write(app / "family_law_core/states.py",
+          f"from types import MappingProxyType\n\nSTATES = MappingProxyType({local_states!r})\n".encode())
+    write(app / "family_law_core/state_packs/builtin_adapters.py",
+          f"ADAPTERS = {local_adapters!r}\n".encode())
 
     for root in (app / "src" / product, app / product):
         api = root / "api.py"
@@ -101,9 +112,50 @@ def selected_pack_answer(tenant: str, matter: str, question: str) -> dict:
         write(root / "_selected_pack.py", bridge.encode())
         js = root / "ui" / "workbench.js"
         source = js.read_text(encoding="utf-8")
+        start = source.index("(function installJurisdictionPackControl()")
+        end = source.index("}());", start)
+        control = _replace(source[start:end], "'X-Tenant-Id':'local_release_evaluation'}",
+                           "'X-Tenant-Id':'local_release_evaluation','Content-Type':'application/json'}")
+        source = source[:start] + control + source[end:]
         anchor = '<button class="secondary" id="jurisdiction-pack-list"'
         source = _replace(source, anchor, '<label><input type="checkbox" id="pack-chat-lookup" /> '
                           'Use this matter’s selected pack for citation lookup in chat</label>' + anchor)
+        anchor = "const matterId = section.querySelector('#jurisdiction-pack-matter-id');"
+        source = _replace(source, anchor, anchor + """
+      const lookup = section.querySelector('#pack-chat-lookup');
+      const launcher = document.createElement('button');
+      launcher.type = 'button';
+      launcher.id = 'chat-state-pack';
+      launcher.className = 'secondary compact-action';
+      launcher.textContent = 'State pack';
+      launcher.setAttribute('aria-haspopup', 'dialog');
+      const dialog = document.createElement('dialog');
+      dialog.id = 'chat-state-pack-dialog';
+      launcher.setAttribute('aria-controls', dialog.id);
+      dialog.setAttribute('aria-labelledby', 'chat-state-pack-title');
+      section.querySelector('strong').id = 'chat-state-pack-title';
+      const done = document.createElement('button');
+      done.type = 'button';
+      done.className = 'secondary';
+      done.textContent = 'Return to chat';
+      dialog.append(done);
+      document.body.append(dialog);
+      askButton.before(launcher);
+      const originalPosition = document.createComment('jurisdiction pack control');
+      section.before(originalPosition);
+      launcher.addEventListener('click', () => {
+        done.before(section);
+        dialog.showModal();
+        matterId.focus();
+      });
+      done.addEventListener('click', () => dialog.close());
+      dialog.addEventListener('close', () => {
+        originalPosition.after(section);
+        launcher.focus();
+      });
+      lookup.addEventListener('change', () => {
+        launcher.textContent = lookup.checked ? 'State pack lookup on' : 'State pack';
+      });""")
         anchor = "const streamed = await fetchAnswerStream({"
         source = _replace(source, anchor, """const usePack = document.getElementById('pack-chat-lookup')?.checked;
         const streamed = await fetchAnswerStream({

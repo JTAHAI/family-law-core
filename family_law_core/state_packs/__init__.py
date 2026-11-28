@@ -9,12 +9,8 @@ from importlib.resources import files
 
 from family_law_core.jurisdiction import BoundJurisdiction, PackBindingError
 from family_law_core.security.strict_json import StrictJSONError, strict_json_loads
+from family_law_core.state_packs.builtin_adapters import ADAPTERS
 from family_law_core.states import STATES
-
-ADAPTERS = {
-    "US-ME": ("maine", "10eb8d8293bd2af3679d76c74a7fe429642ff462"),
-    "US-NH": ("new_hampshire", "d9f170ab932d196c468fb6102ffa3c205fea9d37"),
-}
 
 
 def citation_adapter_bytes(jurisdiction: str) -> bytes:

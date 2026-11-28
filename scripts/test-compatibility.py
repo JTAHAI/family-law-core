@@ -71,6 +71,8 @@ def run(generated: Path, *, full: bool) -> int:
         "PYTHONPATH": str(app),
         "PYTHONDONTWRITEBYTECODE": "1",
         "PIP_CACHE_DIR": str(work / "pip-cache"),
+        "PIP_DISABLE_PIP_VERSION_CHECK": "1",
+        "PIP_NO_INDEX": "1",
         "HOME": str(profile),
         "USERPROFILE": str(profile),
         "APPDATA": str(profile),
@@ -86,6 +88,13 @@ def run(generated: Path, *, full: bool) -> int:
         "FAMILY_LAW_CORE_TEST_JURISDICTION": receipt["jurisdiction"],
     })
     targets = ["tests"] if full else [f"tests/{name}" for name in COMMON_TESTS]
+    if not full:
+        if receipt["jurisdiction"] == "US-NH":
+            targets.append("tests/test_pass02_nh_authority_elimination.py")
+        else:
+            targets.extend(["tests/test_compound_claim_filing_boundary.py",
+                            "tests/test_pass37_pass38_drafting_filing_gate.py",
+                            "tests/test_filing_ready_gate.py"])
     targets.append(str(ROOT / "scripts/checks/test_pack_activation.py"))
     targets.append(str(ROOT / "scripts/checks/test_selected_pack_chat.py"))
     pytest = [sys.executable, "-B", "-m", "pytest", "-ra", "--tb=short", "-c", str(app / "pyproject.toml")]

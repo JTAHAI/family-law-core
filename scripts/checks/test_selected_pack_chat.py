@@ -5,11 +5,14 @@ import os
 
 from app.api.production import app as production_app
 from fastapi.testclient import TestClient
+from family_law_core.state_packs import ADAPTERS
+from family_law_core.states import STATES
 from pack_fixture import pack_fixture
 
 
 def test_selected_pack_chat_rebinds_every_request(tmp_path, monkeypatch):
     state = os.environ["FAMILY_LAW_CORE_TEST_JURISDICTION"]
+    assert set(STATES) == set(ADAPTERS) == {state}
     prefix = "NHFL" if state == "US-NH" else "MFL"
     root = tmp_path / "catalog"
     selection, term, row = pack_fixture(root, state)

@@ -17,7 +17,7 @@ from family_law_core.products import PRODUCTS
 from scripts.checks.pack_fixture import pack_fixture
 
 
-def qualify(state: str, package: Path, makeappx: Path, work: Path) -> dict:
+def qualify(state: str, package: Path, makeappx: Path, work: Path, playwright: Path | None = None) -> dict:
     work.mkdir()
     product = PRODUCTS[state]
     with ZipFile(package) as archive:
@@ -100,6 +100,21 @@ def qualify(state: str, package: Path, makeappx: Path, work: Path) -> dict:
                     or result.get("filing_ready") is not False
                     or [c["sha256"] for c in result.get("citations", [])] != [row["sha256"]]):
                 raise RuntimeError(f"Pack lookup failed ({status}, {result.get('detail')})")
+            if playwright:
+                # Edge needs the OS shell-folder and installation environment.
+                # Playwright creates a fresh browser profile under this TEMP.
+                browser_env = dict(env)
+                for key in ("ProgramData", "ALLUSERSPROFILE", "PUBLIC", "USERPROFILE",
+                            "APPDATA", "LOCALAPPDATA", "USERDOMAIN", "USERNAME",
+                            "HOMEDRIVE", "HOMEPATH", "ProgramW6432", "CommonProgramFiles",
+                            "CommonProgramFiles(x86)", "CommonProgramW6432"):
+                    if key in os.environ:
+                        browser_env[key] = os.environ[key]
+                subprocess.run([
+                    "node", str(Path(__file__).with_name("pack_lookup_browser.cjs")),
+                    str(playwright.resolve(strict=True)), f"http://127.0.0.1:{port}", str(work),
+                    selection["pack_id"], term,
+                ], env=browser_env, check=True, timeout=120)
             (root / "objects" / row["sha256"]).write_bytes(b"altered synthetic source")
             status, _, raw = request("/ask/stream", payload)
             if status != 409 or json.loads(raw).get("detail") != "pack_object_digest_mismatch":
@@ -125,9 +140,10 @@ def main():
     parser.add_argument("--package", type=Path, required=True)
     parser.add_argument("--makeappx", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--playwright", type=Path, help="Optional Playwright installation for the Edge keyboard and chat check")
     args = parser.parse_args()
     result = qualify(args.jurisdiction, args.package.resolve(strict=True), args.makeappx.resolve(strict=True),
-                     args.output.absolute())
+                     args.output.absolute(), args.playwright)
     (args.output / "qualification.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
 
 

@@ -350,6 +350,18 @@ def materialize(jurisdiction: str, source_repo: Path, output: Path) -> dict:
     modules.update(_materialize_health(app, jurisdiction))
     modules.update(_materialize_external_root_checks(app, jurisdiction))
     modules.update(_materialize_pack_signatures(app, jurisdiction))
+    native_parser = files("family_law_core").joinpath("native_wack.py").read_bytes()
+    native_path = "scripts/verify-native-wack.py"
+    (app / native_path).write_bytes(native_parser)
+    modules[native_path] = hashlib.sha256(native_parser).hexdigest()
+    if jurisdiction == "US-NH":
+        harness_path = "scripts/test-store-qa-wack.ps1"
+        harness = (app / harness_path).read_bytes()
+        if harness.count(b"'parse-wack-report.py'") != 1:
+            raise ValueError("Native WACK tool integration point changed")
+        harness = harness.replace(b"'parse-wack-report.py'", b"'verify-native-wack.py'")
+        (app / harness_path).write_bytes(harness)
+        modules[harness_path] = hashlib.sha256(harness).hexdigest()
     modules.update(install_pack_runtime(app, HEALTH_ADAPTERS[jurisdiction][0], jurisdiction, ADAPTERS[jurisdiction][0]))
     if jurisdiction == "US-ME":
         # Two filing-positive controls share this synthetic payload. The gate

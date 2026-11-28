@@ -121,8 +121,15 @@ jobs:
           $sdkRoot = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin'
           $sdk = Get-ChildItem -Path "$sdkRoot/*/x64/makeappx.exe" | Sort-Object FullName -Descending | Select-Object -First 1
           $package = Get-ChildItem -LiteralPath dist/state/app/dist/core-candidate/msix -File -Filter *.msix
-          python -B -m scripts.checks.qualify_packaged_lookup --jurisdiction "${{ matrix.state.jurisdiction }}" --package $package.FullName --makeappx $sdk.FullName --output dist/packaged-lookup
+          npm install --prefix dist/browser-tools --no-save --ignore-scripts --package-lock=false playwright@1.62.1
+          if ($LASTEXITCODE -ne 0) { throw 'Browser test tooling unavailable.' }
+          python -B -m scripts.checks.qualify_packaged_lookup --jurisdiction "${{ matrix.state.jurisdiction }}" --package $package.FullName --makeappx $sdk.FullName --output dist/packaged-lookup --playwright dist/browser-tools/node_modules/playwright
           if ($LASTEXITCODE -ne 0) { throw 'Packaged citation lookup failed.' }
+      - name: Exercise disposable Windows installation and WACK
+        if: ${{ runner.os == 'Windows' && inputs.build_windows }}
+        shell: powershell
+        run: |
+          & ./scripts/qualify-hosted-windows.ps1 -Jurisdiction "${{ matrix.state.jurisdiction }}" -ApplicationRoot dist/state/app
       - name: Preserve test receipts
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
@@ -137,6 +144,11 @@ jobs:
             dist/state/app/dist/core-candidate/evidence/test-summary.txt
             dist/state/app/dist/core-candidate/evidence/core-tracked-docx.json
             dist/packaged-lookup/qualification.json
+            dist/packaged-lookup/browser-result.json
+            dist/state/app/dist/hosted-qualification/evidence/installed-lifecycle.json
+            dist/state/app/dist/hosted-qualification/evidence/wack/*.json
+            dist/state/app/dist/core-candidate/evidence/isolated-qa/install-report.json
+            dist/state/app/dist/core-candidate/evidence/wack/wack-result.json
           if-no-files-found: error
       - name: Preserve the exact unsigned MSIX
         if: ${{ runner.os == 'Windows' && inputs.build_windows && !cancelled() && hashFiles('dist/state/app/dist/core-candidate/msix/*.msix') != '' }}
