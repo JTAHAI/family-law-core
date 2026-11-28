@@ -96,6 +96,7 @@ def run(generated: Path, *, full: bool) -> int:
                             "tests/test_pass37_pass38_drafting_filing_gate.py",
                             "tests/test_filing_ready_gate.py",
                             "tests/test_store_packaging.py",
+                            "tests/test_v540_local_agent_api_ui.py",
                             "tests/test_v650_local_intelligence_control_center.py"])
     targets.append(str(ROOT / "scripts/checks/test_pack_activation.py"))
     targets.append(str(ROOT / "scripts/checks/test_selected_pack_chat.py"))

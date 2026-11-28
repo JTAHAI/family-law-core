@@ -21,7 +21,15 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 }
 if (Get-NetAdapter | Where-Object Status -eq Up) { throw 'Disconnect the test guest from the network.' }
 $package = (Resolve-Path -LiteralPath $Package).Path
-function Digest([string]$File) { (Get-FileHash -LiteralPath $File -Algorithm SHA256).Hash.ToLowerInvariant() }
+function Digest([string]$File) {
+    # WindowsApps can make a legal package member exceed MAX_PATH even when
+    # the unpacked copy fits. Use the local extended path without changing
+    # the clean client's long-path policy.
+    if ($File.Length -ge 260 -and $File -cmatch '^[A-Za-z]:\\') {
+        $File = '\\?\' + $File
+    }
+    (Get-FileHash -LiteralPath $File -Algorithm SHA256).Hash.ToLowerInvariant()
+}
 if ((Digest $package) -ne $Sha256) { throw 'Unexpected candidate digest.' }
 if (Test-Path -LiteralPath $Work) { throw 'Each candidate requires a fresh output directory.' }
 $work = (New-Item -ItemType Directory -Path $Work).FullName

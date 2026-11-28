@@ -1,6 +1,9 @@
 import base64
 import hashlib
 import json
+import os
+from pathlib import Path
+import subprocess
 from zipfile import ZipFile
 
 import pytest
@@ -8,6 +11,40 @@ import pytest
 from family_law_core.products import PRODUCTS
 from family_law_core.native_wack import _DESKTOP_BRIDGE_TEST_IDS
 from scripts.checks.verify_client_qualification import verify
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows PowerShell file hashing")
+def test_client_hashes_long_installed_file_paths(tmp_path):
+    path = tmp_path / ("parent-" + "a" * 125) / ("child-" + "b" * 125) / "fictional.txt"
+    extended = Path("\\\\?\\" + str(path))
+    extended.parent.mkdir(parents=True)
+    sample = b"fictional file at a long installed path"
+    extended.write_bytes(sample)
+    command = """
+        $ErrorActionPreference = 'Stop'
+        $tokens = $null
+        $errors = $null
+        $script = [System.Management.Automation.Language.Parser]::ParseFile(
+            $env:FAMILY_LAW_QA_PS1, [ref]$tokens, [ref]$errors
+        )
+        if ($errors) { throw 'Could not parse client qualification script' }
+        $digest = $script.Find({
+            param($node)
+            $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Digest'
+        }, $false)
+        . ([ScriptBlock]::Create($digest.Extent.Text))
+        Digest $env:FAMILY_LAW_QA_INPUT
+    """
+    probe = tmp_path / "probe.ps1"
+    probe.write_text(command, encoding="utf-8")
+    env = {key: value for key, value in os.environ.items() if key.upper() != "PSMODULEPATH"}
+    env["FAMILY_LAW_QA_PS1"] = str(Path(__file__).resolve().parents[1] / "scripts/test-client-windows.ps1")
+    env["FAMILY_LAW_QA_INPUT"] = str(path)
+    checked = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive",
+                              "-ExecutionPolicy", "Bypass", "-File", str(probe)],
+                             env=env, capture_output=True, text=True, timeout=20)
+    assert checked.returncode == 0, checked.stderr
+    assert checked.stdout.strip() == hashlib.sha256(sample).hexdigest(), checked.stderr
 
 
 @pytest.mark.parametrize("changed_payload", [None, "new_block_map", "original_block_map", "manifest"])

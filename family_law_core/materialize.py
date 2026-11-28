@@ -74,6 +74,7 @@ MAINE_MODEL_PATCH_OUTPUTS = {
     "legal/model_orchestration/store.py": MODEL_ROOT_BLOBS["US-ME"],
     "tests/test_production_api_gateway.py": "949c3b5f787c806c457b7f19b3ce6459fc210af9",
     "tests/test_store_packaging.py": "874aa67d28ff2857fee6661a396e986e3af7a432",
+    "tests/test_v540_local_agent_api_ui.py": "f410fe07059c3435fd4a7e0c9722573b91e5fa66",
     "tests/test_v650_local_intelligence_control_center.py": "fdb0bed10a0bca65d50f016b1ab0cbd33a70e559",
 }
 PACK_CATALOG_BLOBS = {

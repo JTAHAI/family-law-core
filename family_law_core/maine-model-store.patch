@@ -343,3 +343,23 @@ index aacf8217340064c84990a4a44819f37b0b433c21..fdb0bed10a0bca65d50f016b1ab0cbd3
 +    with pytest.raises(ModelStoreRootError, match="cannot be links or reparse points"):
 +        resolve_external_model_root(link / "model-store", project_root=project, create=True)
 +    assert not (target / "model-store").exists()
+diff --git a/tests/test_v540_local_agent_api_ui.py b/tests/test_v540_local_agent_api_ui.py
+--- a/tests/test_v540_local_agent_api_ui.py
++++ b/tests/test_v540_local_agent_api_ui.py
+@@ -232,6 +232,16 @@
+
+
+ def test_local_agent_withholds_a_result_when_the_bound_local_artifact_changes(bound_host, monkeypatch):
++    monkeypatch.setattr(
++        api,
++        "_local_agent_hardware_readiness",
++        lambda _runtime: {
++            "status": "ready_for_local_runtime_request",
++            "blockers": [],
++            "review_required": True,
++        },
++    )
++
+     class IdentityBoundClient(FakeClient):
+         provider_id = "curated_ollama_reasoning"
+         model_name = "qwen3:4b"
