@@ -112,10 +112,10 @@ def _fsync_directory(path: Path) -> None:
 def read_bounded_regular_file(path: str | Path, *, max_bytes: int) -> bytes:
     """Read a non-symlink regular file without an unbounded allocation.
 
-    The file is opened by descriptor, validated with ``fstat``, and read only up
-    to ``max_bytes + 1``.  On platforms with ``O_NOFOLLOW`` the final symlink is
-    refused atomically.  Elsewhere, lstat/fstat identity checks close the common
-    check/open race.
+    The file is opened by descriptor, validated with ``fstat``, and read up to
+    its verified size plus one byte. On platforms with ``O_NOFOLLOW`` the
+    final symlink is refused atomically. Elsewhere, lstat/fstat identity
+    checks close the common check/open race.
     """
 
     if max_bytes < 0:
@@ -144,12 +144,23 @@ def read_bounded_regular_file(path: str | Path, *, max_bytes: int) -> bytes:
             raise DurableIOError("maximum_bytes_exceeded")
         chunks: list[bytes] = []
         remaining = max_bytes + 1
+        file_remaining = fd_stat.st_size
         while remaining > 0:
-            chunk = os.read(descriptor, min(1024 * 1024, remaining))
+            # CPython allocates the requested buffer even for a short read.
+            # Small state files need only their known length and an EOF probe.
+            read_size = min(256 * 1024, remaining, file_remaining or 1)
+            chunk = os.read(descriptor, read_size)
             if not chunk:
                 break
+            if not file_remaining:
+                raise DurableIOError(
+                    "maximum_bytes_exceeded" if remaining == 1 else "file_size_changed"
+                )
             chunks.append(chunk)
             remaining -= len(chunk)
+            file_remaining -= len(chunk)
+        if file_remaining or os.fstat(descriptor).st_size != fd_stat.st_size:
+            raise DurableIOError("file_size_changed")
         raw = b"".join(chunks)
         if len(raw) > max_bytes:
             raise DurableIOError("maximum_bytes_exceeded")

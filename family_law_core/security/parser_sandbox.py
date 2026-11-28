@@ -15,7 +15,8 @@ class ParserSandbox:
             raise ParserSandboxError("parser_sandbox_executable_not_allowed")
         if "legal.document_intelligence.worker" not in command and "--document-intelligence-worker" not in command:
             raise ParserSandboxError("parser_sandbox_command_not_allowed")
-        clean = {k: str(v) for k, v in env.items() if k not in {"HTTP_PROXY","HTTPS_PROXY","ALL_PROXY","http_proxy","https_proxy","all_proxy"}}
+        clean = {key: str(value) for key, value in env.items()
+                 if key.casefold() not in {"http_proxy", "https_proxy", "all_proxy", "no_proxy"}}
         clean.update({"HTTP_PROXY":"", "HTTPS_PROXY":"", "ALL_PROXY":"", "NO_PROXY":"*", "no_proxy":"*"})
         # Frozen Store workers load only the modules sealed into the executable.
         # In a source checkout, however, ``sys.executable`` is the explicitly
@@ -30,6 +31,12 @@ class ParserSandbox:
             clean["PYTHONNOUSERSITE"] = "1"
         else:
             clean.pop("PYTHONNOUSERSITE", None)
+        if os.name == "nt":
+            # Windows needs SystemRoot when a subprocess gets its own
+            # environment. Use the host value instead of any caller value.
+            clean = {key: value for key, value in clean.items() if key.casefold() != "systemroot"}
+            if system_root := os.environ.get("SystemRoot"):
+                clean["SystemRoot"] = system_root
         kwargs: dict = {"capture_output":True, "text":True, "check":False, "timeout":max(1, self.timeout_seconds), "env":clean, "shell":False}
         if os.name == "nt": kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         else:

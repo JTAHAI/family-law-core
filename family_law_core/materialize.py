@@ -34,7 +34,6 @@ SHARED_MODULES = {
     "drafting/templates.py": "91ade6aa44b3ab6afa3b3ff7e0e98d78c6afc916",
     "runtime/crash_recovery.py": "9597cf2b30ad09564d73dd05451bbf27509ee5ab",
     "security/clipboard_controls.py": "9014daf79f40481111a2bd77228265fa36c53aa7",
-    "security/parser_sandbox.py": "1547fc6869f3929ef7c86c9215908857ed92ba01",
     "security/local_request_firewall.py": "c22f24daae3120229cb939d2fd1fc444dbd380e9",
     "security/prompt_injection.py": "95d591fc0cba3b6985317459cbbd35ef5b6b9a00",
     "security/injection_defense.py": "fe1f18fae5270e21364fcb3dd15b4adb3ab0f58e",
@@ -42,6 +41,7 @@ SHARED_MODULES = {
     "retrieval/authority_graph.py": "b3d45038601b8fa0bd602f2332bd0a4a2c3a7077",
 }
 STRICT_JSON_BLOB = "53f32736992434b7d104f8f88433fec765d771fb"
+PARSER_SANDBOX_BLOB = "1547fc6869f3929ef7c86c9215908857ed92ba01"
 DURABLE_IO_BLOBS = {
     "US-ME": "506a888349a3a9e4eac65472892bb206082ad4a4",
     "US-NH": "f8687afc7f4b8d57aee040c12b606d85ecdb359d",
@@ -360,6 +360,7 @@ def materialize(jurisdiction: str, source_repo: Path, output: Path) -> dict:
     replacements = {
         **SHARED_MODULES,
         "security/strict_json.py": STRICT_JSON_BLOB,
+        "security/parser_sandbox.py": PARSER_SANDBOX_BLOB,
         "security/durable_io.py": DURABLE_IO_BLOBS[jurisdiction],
         "verifiers/citation_parser.py": ADAPTERS[jurisdiction][1],
     }
@@ -384,6 +385,22 @@ def materialize(jurisdiction: str, source_repo: Path, output: Path) -> dict:
         modules.update(_apply_maine_release_patch(app))
     modules.update(_materialize_external_root_checks(app, jurisdiction))
     modules.update(_materialize_pack_signatures(app, jurisdiction))
+    # This smoke checks worker dispatch and refusal. Host startup time is
+    # independent of the production parser resource limit.
+    relative = "tests/test_pass135_parser_sandbox_acceptance.py"
+    worker_fixture = app / relative
+    original = worker_fixture.read_bytes()
+    if _git_blob_id(original) != "150981bd5a1c6ff5d91111142c61862bd9d9888d":
+        raise ValueError("Parser sandbox acceptance fixture changed")
+    fixture = original.replace(b"import sys\n", b"import json\nimport sys\n")
+    fixture = fixture.replace(b"ParserSandbox(5)", b"ParserSandbox(20)")
+    fixture = fixture.replace(
+        b"    assert result.returncode in {0, 1, 2}\n",
+        b'    assert result.returncode == 2\n'
+        b'    assert json.loads(result.stdout) == {"status": "blocked", "error": "input_not_regular_file"}\n',
+    )
+    worker_fixture.write_bytes(fixture)
+    modules[relative] = hashlib.sha256(fixture).hexdigest()
     native_parser = files("family_law_core").joinpath("native_wack.py").read_bytes()
     native_path = "scripts/verify-native-wack.py"
     (app / native_path).write_bytes(native_parser)
