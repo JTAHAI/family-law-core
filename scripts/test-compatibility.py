@@ -134,6 +134,7 @@ def run(generated: Path, *, full: bool) -> int:
         windows_boundaries = [
             "tests/test_store_build_workspace.py",
             "tests/test_ga_release_pipeline_safety.py",
+            "tests/test_installed_offline_qualification_slice.py",
         ]
         if full:
             primary.extend(f"--ignore={target}" for target in windows_boundaries)
