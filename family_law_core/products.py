@@ -20,8 +20,8 @@ PRODUCTS = MappingProxyType({
         "9.0.1.0",
     ),
     "US-NH": Product(
-        "6db4856caf136bc451d4d778afee4d01234b1b16",
-        "e5ec2e6ee0404845d4c2015fd995c3fa7e28c692",
+        "6060d4730b76f06354d943bdd21d7be8167a9d9d",
+        "bae9380f01ea8da249b76b7de6f641f0e091ff04",
         "TAHAIWebServices.NewHampshireFamilyLawLLM",
         "8.0.10.0",
     ),

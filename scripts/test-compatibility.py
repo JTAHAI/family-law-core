@@ -31,6 +31,7 @@ COMMON_TESTS = [
     "test_draft_blockers.py",
     "test_governance_policy_center.py",
     "test_production_api_gateway.py",
+    "test_pass151_incremental_encrypted_backups_acceptance.py",
 ]
 
 

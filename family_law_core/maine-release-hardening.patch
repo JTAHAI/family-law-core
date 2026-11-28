@@ -363,3 +363,126 @@ diff --git a/tests/test_v540_local_agent_api_ui.py b/tests/test_v540_local_agent
      class IdentityBoundClient(FakeClient):
          provider_id = "curated_ollama_reasoning"
          model_name = "qwen3:4b"
+diff --git a/legal/productivity/workbench.py b/legal/productivity/workbench.py
+index b39da81a4acffc18033fdf0645d4f898b23bfee2..b248051cc1f9a5116fd894373e2744323bae473a 100644
+--- a/legal/productivity/workbench.py
++++ b/legal/productivity/workbench.py
+@@ -17,6 +17,7 @@ import uuid
+ from copy import deepcopy
+ from datetime import UTC, datetime, timedelta
+ from pathlib import Path
++from tempfile import TemporaryDirectory
+ from typing import Any
+
+ from legal.model_orchestration.hardware import profile_hardware
+@@ -1083,30 +1084,41 @@ class ProductivitySuiteStore:
+         verification = self.verify_backup(safe_backup_id)
+         if verification["status"] != "pass":
+             raise ProductivitySuiteError("backup_integrity_failed", status_code=409)
+-        recovery_root = backup_root / "recovery" / safe_backup_id
+-        if recovery_root.exists():
+-            raise ProductivitySuiteError("backup_recovery_already_exists", status_code=409)
+-        recovery_root.mkdir(parents=True, exist_ok=False)
+-        restored: list[dict[str, Any]] = []
+-        total = 0
+-        for row in package.get("files", []):
+-            relative = Path(str(row.get("path") or ""))
+-            if relative.is_absolute() or ".." in relative.parts or not relative.parts:
+-                raise ProductivitySuiteError("backup_path_invalid", status_code=409)
+-            if package.get("schema_version") == "encrypted_matter_backup_v2":
+-                chunks = row.get("chunks") if isinstance(row.get("chunks"), list) else []
+-                raw = b"".join(self._read_backup_chunk(backup_root, str(digest)) for digest in chunks)
+-            else:
+-                raw = base64.b64decode(str(row.get("content") or ""), validate=True)
+-            if _digest(raw) != row.get("sha256"):
+-                raise ProductivitySuiteError("backup_integrity_failed", status_code=409)
+-            target = (recovery_root / relative).resolve()
+-            if recovery_root.resolve() not in target.parents:
+-                raise ProductivitySuiteError("backup_path_invalid", status_code=409)
+-            target.parent.mkdir(parents=True, exist_ok=True)
+-            atomic_write_bytes(target, raw, mode=0o600)
+-            restored.append({"path": relative.as_posix(), "sha256": _digest(raw), "size": len(raw)})
+-            total += len(raw)
++        recovery_parent = backup_root / "recovery"
++        recovery_root = recovery_parent / safe_backup_id
++        try:
++            if recovery_parent.is_symlink() or recovery_parent.resolve() != recovery_parent:
++                raise ProductivitySuiteError("backup_recovery_root_link_refused", status_code=409)
++            recovery_parent.mkdir(parents=True, exist_ok=True)
++            with exclusive_file_lock(recovery_parent / ".restore.lock"):
++                if recovery_root.exists() or recovery_root.is_symlink():
++                    raise ProductivitySuiteError("backup_recovery_already_exists", status_code=409)
++                with TemporaryDirectory(dir=recovery_parent, prefix=".r-") as directory:
++                    staged = Path(directory) / "payload"
++                    staged.mkdir()
++                    restored: list[dict[str, Any]] = []
++                    total = 0
++                    for row in package.get("files", []):
++                        relative = Path(str(row.get("path") or ""))
++                        if relative.is_absolute() or ".." in relative.parts or not relative.parts:
++                            raise ProductivitySuiteError("backup_path_invalid", status_code=409)
++                        if package.get("schema_version") == "encrypted_matter_backup_v2":
++                            chunks = row.get("chunks") if isinstance(row.get("chunks"), list) else []
++                            raw = b"".join(self._read_backup_chunk(backup_root, str(digest)) for digest in chunks)
++                        else:
++                            raw = base64.b64decode(str(row.get("content") or ""), validate=True)
++                        if _digest(raw) != row.get("sha256"):
++                            raise ProductivitySuiteError("backup_integrity_failed", status_code=409)
++                        target = (staged / relative).resolve()
++                        if staged not in target.parents:
++                            raise ProductivitySuiteError("backup_path_invalid", status_code=409)
++                        target.parent.mkdir(parents=True, exist_ok=True)
++                        atomic_write_bytes(target, raw, mode=0o600)
++                        restored.append({"path": relative.as_posix(), "sha256": _digest(raw), "size": len(raw)})
++                        total += len(raw)
++                    staged.rename(recovery_root)
++        except OSError as exc:
++            raise ProductivitySuiteError("backup_restore_incomplete", status_code=503) from exc
+         recovery_matter_id = f"recovery_{_digest({'scope': self.scope, 'backup_id': safe_backup_id})[:20]}"
+         receipt = {
+             "backup_id": safe_backup_id,
+diff --git a/tests/test_pass151_incremental_encrypted_backups_acceptance.py b/tests/test_pass151_incremental_encrypted_backups_acceptance.py
+index 85c59f61259449eccb7892a6cb6cbd0bd30c2370..975544972e43f73e3fe253c05aae2f8dec7e35f4 100644
+--- a/tests/test_pass151_incremental_encrypted_backups_acceptance.py
++++ b/tests/test_pass151_incremental_encrypted_backups_acceptance.py
+@@ -21,6 +21,40 @@ def _headers() -> dict[str, str]:
+     }
+
+
++def test_interrupted_restore_leaves_no_partial_matter_and_can_be_retried(monkeypatch, tmp_path):
++    from legal.productivity import workbench
++
++    matter = tmp_path / "fictional-matter"
++    matter.mkdir()
++    (matter / "first.txt").write_text("first fictional record", encoding="utf-8")
++    (matter / "second.txt").write_text("second fictional record", encoding="utf-8")
++    backup_root = tmp_path / "external-backups"
++    monkeypatch.setenv("MFL_BACKUP_ROOT", str(backup_root))
++    store = ProductivitySuiteStore(matter, encryption_key="fictional-backup-key")
++    store.save_backup_schedule({"schedule_id": "fictional_backup", "enabled": False})
++    backup_id = store.run_backup({"schedule_id": "fictional_backup"})["backup_id"]
++    recovery_parent = backup_root / "recovery"
++    recovered = recovery_parent / backup_id
++    write = workbench.atomic_write_bytes
++
++    def interrupted(path, content, **kwargs):
++        if path.name == "second.txt":
++            assert (path.parent / "first.txt").exists()
++            raise OSError("synthetic interruption")
++        return write(path, content, **kwargs)
++
++    with monkeypatch.context() as failure:
++        failure.setattr(workbench, "atomic_write_bytes", interrupted)
++        with pytest.raises(ProductivitySuiteError, match="backup_restore_incomplete"):
++            store.restore_backup(backup_id, {"confirmed": True})
++    assert not recovered.exists()
++    assert not list(recovery_parent.glob(".r-*"))
++
++    receipt = store.restore_backup(backup_id, {"confirmed": True})
++    assert receipt["live_matter_overwritten"] is False
++    assert (recovered / "second.txt").read_text(encoding="utf-8") == "second fictional record"
++
++
+ def test_pass151_incremental_chunks_deduplicate_verify_and_restore_independently(monkeypatch, tmp_path: Path) -> None:
+     matter = tmp_path / "fictional-backup-matter"
+     matter.mkdir()

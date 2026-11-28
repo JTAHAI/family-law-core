@@ -68,10 +68,12 @@ MODEL_ROOT_BLOBS = {
     "US-ME": "219ce68771bec559d99a087efa23586e7a218e55",
     "US-NH": "d36b3350f2e2281ddc577b8eabfc99c71ba17137",
 }
-MAINE_MODEL_PATCH_OUTPUTS = {
+MAINE_PATCH_OUTPUTS = {
     "app/api/routes/models.py": "831e90094b23b20b3af59b51b433028846fd9b98",
     "app/store_entrypoint.py": "e20136569a3722af3eccf3d1edb3bd673a209039",
     "legal/model_orchestration/store.py": MODEL_ROOT_BLOBS["US-ME"],
+    "legal/productivity/workbench.py": "b248051cc1f9a5116fd894373e2744323bae473a",
+    "tests/test_pass151_incremental_encrypted_backups_acceptance.py": "975544972e43f73e3fe253c05aae2f8dec7e35f4",
     "tests/test_production_api_gateway.py": "949c3b5f787c806c457b7f19b3ce6459fc210af9",
     "tests/test_store_packaging.py": "874aa67d28ff2857fee6661a396e986e3af7a432",
     "tests/test_v540_local_agent_api_ui.py": "f410fe07059c3435fd4a7e0c9722573b91e5fa66",
@@ -230,22 +232,22 @@ def _materialize_external_root_checks(app: Path, jurisdiction: str) -> dict[str,
     return digests
 
 
-def _apply_maine_model_patch(app: Path) -> dict[str, str]:
+def _apply_maine_release_patch(app: Path) -> dict[str, str]:
     # The source tree has already been checked byte-for-byte against its pin.
     # Stop Git discovery at the generated directory to keep the patch out of
     # any containing checkout.
     env = {key: value for key, value in os.environ.items() if not key.upper().startswith("GIT_")}
     env["GIT_CEILING_DIRECTORIES"] = str(app.parent)
-    patch = files("family_law_core").joinpath("maine-model-store.patch").read_bytes()
+    patch = files("family_law_core").joinpath("maine-release-hardening.patch").read_bytes()
     subprocess.run(
         ["git", "-c", "core.autocrlf=false", "apply", "--whitespace=error", "-"],
         input=patch, cwd=app, env=env, check=True, timeout=30,
     )
     digests = {}
-    for relative, expected in MAINE_MODEL_PATCH_OUTPUTS.items():
+    for relative, expected in MAINE_PATCH_OUTPUTS.items():
         content = (app / relative).read_bytes()
         if _git_blob_id(content) != expected:
-            raise ValueError(f"Maine service and model store patch differs at {relative}")
+            raise ValueError(f"Maine release hardening patch differs at {relative}")
         digests[relative] = hashlib.sha256(content).hexdigest()
     return digests
 
@@ -379,7 +381,7 @@ def materialize(jurisdiction: str, source_repo: Path, output: Path) -> dict:
         modules[f"legal/{relative}"] = hashlib.sha256(content).hexdigest()
     modules.update(_materialize_health(app, jurisdiction))
     if jurisdiction == "US-ME":
-        modules.update(_apply_maine_model_patch(app))
+        modules.update(_apply_maine_release_patch(app))
     modules.update(_materialize_external_root_checks(app, jurisdiction))
     modules.update(_materialize_pack_signatures(app, jurisdiction))
     native_parser = files("family_law_core").joinpath("native_wack.py").read_bytes()
