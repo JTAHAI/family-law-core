@@ -97,6 +97,8 @@ def run(generated: Path, *, full: bool) -> int:
                             "tests/test_official_ingest_pipeline.py"])
         else:
             targets.extend(["tests/test_compound_claim_filing_boundary.py",
+                            "tests/test_local_operator_scripts.py",
+                            "tests/test_public_source_pre_push_gate_v191.py",
                             "tests/test_pass37_pass38_drafting_filing_gate.py",
                             "tests/test_filing_ready_gate.py",
                             "tests/test_release_unattended_build.py",

@@ -96,13 +96,17 @@ jobs:
           STATE_JURISDICTION: ${{ matrix.state.jurisdiction }}
         run: |
           import os
+          import shutil
           import subprocess
           import sys
 
           extras = "api,dev"
           if os.environ["FULL_REGRESSION"] == "true" and os.environ["STATE_JURISDICTION"] == "US-ME":
               extras += ",release-hardening,fast-interchange"
-          subprocess.run([sys.executable, "-m", "pip", "install", f"./dist/state/app[{extras}]",
+          # Setuptools writes build and egg-info files into a local source tree.
+          # Keep those files out of the exact tree exercised by source-hygiene tests.
+          shutil.copytree("dist/state/app", "dist/state-dependency-source")
+          subprocess.run([sys.executable, "-m", "pip", "install", f"./dist/state-dependency-source[{extras}]",
                           "psutil>=6,<8", "fpdf2>=2.8,<3", "Pillow>=13,<14", "jsonschema>=4,<5"], check=True)
       - name: Check installed dependencies
         run: python -m pip check
