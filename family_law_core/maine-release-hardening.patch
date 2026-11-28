@@ -245,52 +245,6 @@ index 28a39995c73b7002a5eeb998b50b511104a79936..949c3b5f787c806c457b7f19b3ce6459
 +        "error": "model_control_unavailable", "review_required": True,
 +    }
 +    assert not store.exists()
-diff --git a/tests/test_store_packaging.py b/tests/test_store_packaging.py
-index adb22ec4e899b9ebcff469c3a91cb1e57845e802..874aa67d28ff2857fee6661a396e986e3af7a432 100644
---- a/tests/test_store_packaging.py
-+++ b/tests/test_store_packaging.py
-@@ -5,8 +5,11 @@ import os
- import importlib.util
- import zipfile
- from pathlib import Path
-+from types import SimpleNamespace
- from xml.etree import ElementTree
-
-+import pytest
-+
-
- REPO_ROOT = Path(__file__).resolve().parents[1]
-
-@@ -237,6 +240,29 @@ def test_store_smoke_workflow_reports_actual_bundle_boundary(tmp_path, monkeypat
-     assert payload["external_data_boundary_verification"] is expected_external
-
-
-+@pytest.mark.parametrize("started_now", [True, False])
-+def test_store_smoke_request_failure_only_stops_its_own_service(tmp_path, monkeypatch, started_now):
-+    from app import store_entrypoint as entry
-+    from maine_family_law_llm import case_corpus_builder
-+
-+    context = SimpleNamespace(runtime_data_root=tmp_path, bundle_root=tmp_path / "bundle")
-+    service = SimpleNamespace(url="http://127.0.0.1:8000/", started_now=started_now)
-+    stopped = []
-+    monkeypatch.setattr(entry, "build_runtime_context", lambda: context)
-+    monkeypatch.setattr(entry, "configure_runtime_environment", lambda ctx: ctx)
-+    monkeypatch.setattr(case_corpus_builder, "create_sample_case_build", lambda *a, **kw: object())
-+    monkeypatch.setattr(entry, "ensure_local_service", lambda ctx: service)
-+    monkeypatch.setattr(entry, "stop_local_service", stopped.append)
-+
-+    def unavailable(*args):
-+        raise OSError("synthetic request failure")
-+
-+    monkeypatch.setattr(entry, "_post_json", unavailable)
-+    with pytest.raises(OSError, match="synthetic request failure"):
-+        entry._run_smoke_workflow()
-+    assert stopped == ([context] if started_now else [])
-+
-+
- def test_uninstall_script_does_not_delete_user_external_case_folders() -> None:
-     script = (REPO_ROOT / "scripts" / "uninstall-test-msix.ps1").read_text(encoding="utf-8")
-     assert "Remove-AppxPackage" in script
 diff --git a/tests/test_v650_local_intelligence_control_center.py b/tests/test_v650_local_intelligence_control_center.py
 index aacf8217340064c84990a4a44819f37b0b433c21..fdb0bed10a0bca65d50f016b1ab0cbd33a70e559 100644
 --- a/tests/test_v650_local_intelligence_control_center.py
@@ -503,3 +457,276 @@ index 85c59f61259449eccb7892a6cb6cbd0bd30c2370..31dabcfdac7916c1eb5fb64407866bb8
  def test_pass151_incremental_chunks_deduplicate_verify_and_restore_independently(monkeypatch, tmp_path: Path) -> None:
      matter = tmp_path / "fictional-backup-matter"
      matter.mkdir()
+diff --git a/scripts/build-msix.ps1 b/scripts/build-msix.ps1
+index 41d74b3bba6cec00a9ad3eec45b923ff9dfe562a..d63830ea2f241d37f2957bc33cbc5caa13a26f72 100644
+--- a/scripts/build-msix.ps1
++++ b/scripts/build-msix.ps1
+@@ -134,9 +134,7 @@ $PackageVersion = Convert-ToPackageVersion $PackageVersion
+ $runtimeRoot = Join-Path $OutputRoot "runtime"
+ $msixRoot = Join-Path $OutputRoot "msix"
+ $evidenceRoot = Join-Path $OutputRoot "evidence"
+-$storeBuildPython = Join-Path $RepoRoot "dist\build-env\store\Scripts\python.exe"
+-$legacyBuildPython = Join-Path ([Environment]::GetFolderPath("LocalApplicationData")) "MaineFamilyLawLLM\build-venvs\store\Scripts\python.exe"
+-if ($Offline -and -not (Test-Path -LiteralPath $storeBuildPython)) { $storeBuildPython = $legacyBuildPython }
++$storeBuildPython = Join-Path (Get-StoreBuildEnvironment $RepoRoot $FeatureTier ([bool]$Offline)) "Scripts\python.exe"
+ $storePython = if (Test-Path -LiteralPath $storeBuildPython) { $storeBuildPython } else { "python" }
+ $hygiene = Join-Path $RepoRoot "scripts\store_payload_hygiene.py"
+ $stageRoot = Join-Path $packagingRoot "stage"
+@@ -193,7 +191,7 @@ if ($LASTEXITCODE -ne 0) { throw "Frozen runtime build failed." }
+ if (-not (Test-Path -LiteralPath $storeBuildPython)) { throw "Provisioned Store interpreter missing." }
+ $storePython = $storeBuildPython
+ & $storePython -B $hygiene snapshot --root $runtimeRoot --output $tracePath --checkpoint after_pyinstaller --command "PyInstaller frozen runtime build" --parent-command "build-store-runtime.ps1"
+-& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $RepoRoot "scripts\test-store-runtime.ps1") -RepoRoot $RepoRoot -RuntimeRoot $runtimeRoot -EvidenceRoot $evidenceRoot
++& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $RepoRoot "scripts\test-store-runtime.ps1") -RepoRoot $RepoRoot -RuntimeRoot $runtimeRoot -EvidenceRoot $evidenceRoot -BuildPython $storePython
+ if ($LASTEXITCODE -ne 0) { throw "Frozen runtime qualification failed; no MSIX may be sealed." }
+ & $storePython -B $hygiene snapshot --root $runtimeRoot --output $tracePath --checkpoint after_frozen_runtime_smoke --command "test-store-runtime.ps1 frozen runtime smoke" --parent-command "build-msix.ps1"
+ $inventoryPath = Join-Path $evidenceRoot "bundled-engine-inventory.json"
+diff --git a/scripts/build-store-runtime.ps1 b/scripts/build-store-runtime.ps1
+index 75c6b80ddea0bb4bec9e8191d4df2b29cecba623..4bcf05c7ffdab588bb77e96537de092b329082c2 100644
+--- a/scripts/build-store-runtime.ps1
++++ b/scripts/build-store-runtime.ps1
+@@ -161,22 +161,17 @@ $null = Initialize-RepoBuildEnvironment $RepoRoot
+ $basePython = Resolve-Python $PythonExe
+ # New dependencies stay under ignored dist, never in the shipped source/payload.
+ # Offline builds may consume an existing external environment read-only.
+-$venvRoot = Resolve-RepoBuildDirectory (Join-Path $RepoRoot "dist\build-env\store") $RepoRoot
++$venvRoot = Get-StoreBuildEnvironment $RepoRoot $FeatureTier ([bool]$Offline)
+ Assert-SeparateBuildDirectories $OutputRoot $venvRoot
+-$legacyVenvRoot = Join-Path ([Environment]::GetFolderPath("LocalApplicationData")) "MaineFamilyLawLLM\build-venvs\store"
+-if ($Offline -and -not (Test-Path -LiteralPath (Join-Path $venvRoot "Scripts\python.exe"))) {
+-  $venvRoot = $legacyVenvRoot
+-}
+ $venvPython = Join-Path $venvRoot "Scripts\python.exe"
+-$requirementsPath = Join-Path $RepoRoot "store\pyinstaller\requirements-store-build.txt"
++$requirementsFile = if ($FeatureTier -eq 'essential') { 'requirements-store-essential.txt' } else { 'requirements-store-build.txt' }
++$requirementsPath = Join-Path $RepoRoot "store\pyinstaller\$requirementsFile"
+ $specPath = Join-Path $RepoRoot "store\pyinstaller\maine_family_law_llm.spec"
+ $pyiDistRoot = Join-Path $OutputRoot "pyinstaller"
+ $pyiWorkRoot = Join-Path $OutputRoot "build"
+ $runtimeRoot = Join-Path $OutputRoot "runtime"
+ $specialistValidationPath = Join-Path $buildTemp "bundled-specialist-validation.json"
+
+-Stop-StoreRuntimeProcesses $runtimeRoot
+-
+ if (-not (Test-Path -LiteralPath $venvPython)) {
+   if ($Offline) { throw "Offline build requires an existing provisioned Store build environment." }
+   if ($basePython -eq "py") {
+@@ -188,7 +183,9 @@ if (-not (Test-Path -LiteralPath $venvPython)) {
+
+ if (-not $SkipDependencyInstall -and -not $Offline) {
+   & $venvPython -m pip install --upgrade pip
++  if ($LASTEXITCODE -ne 0) { throw "Store pip provisioning failed." }
+   & $venvPython -m pip install -r $requirementsPath
++  if ($LASTEXITCODE -ne 0) { throw "Store dependency provisioning failed." }
+   if ($FeatureTier -eq "full") {
+     Ensure-SpacyModel $venvPython
+   }
+@@ -206,6 +203,8 @@ if ($Offline) {
+ & $venvPython -B (Join-Path $RepoRoot "scripts\check-dependency-security.py") --include-build --strict-optional
+ if ($LASTEXITCODE -ne 0) { throw "Store dependency security floors failed; no runtime was built." }
+
++Stop-StoreRuntimeProcesses $runtimeRoot
++
+ if ($SpecialistPackRoot) {
+   if ($FeatureTier -ne "full") {
+     throw "Bundled specialists require -FeatureTier full."
+@@ -322,7 +321,7 @@ if (-not (Test-Path -LiteralPath $runtimeExe)) {
+ # later MSIX step can seal an unusable payload.
+ if (-not $SkipRuntimeSmoke) {
+   $smokeScript = Join-Path $PSScriptRoot "test-store-runtime.ps1"
+-  & powershell -NoProfile -ExecutionPolicy Bypass -File $smokeScript -RepoRoot $RepoRoot -RuntimeRoot $runtimeRoot -EvidenceRoot $evidenceRoot
++  & powershell -NoProfile -ExecutionPolicy Bypass -File $smokeScript -RepoRoot $RepoRoot -RuntimeRoot $runtimeRoot -EvidenceRoot $evidenceRoot -BuildPython $venvPython
+   if ($LASTEXITCODE -ne 0) {
+     throw "Frozen Store runtime smoke failed. Do not package this build; inspect $evidenceRoot."
+   }
+diff --git a/scripts/store-build-workspace.ps1 b/scripts/store-build-workspace.ps1
+index 1cc565f152db2b64e9cd45982159d7246a0ad0dd..da9ba8337790a9e0b1f8e46dce340ef480aa58f4 100644
+--- a/scripts/store-build-workspace.ps1
++++ b/scripts/store-build-workspace.ps1
+@@ -1,4 +1,13 @@
+ # Shared containment for generated Store build state. No deletion is performed here.
++function Get-StoreBuildEnvironment([string]$RepoRootPath, [string]$FeatureTier, [bool]$Offline) {
++  $name = if ($FeatureTier -eq 'essential') { 'store-essential' } else { 'store' }
++  $root = Resolve-RepoBuildDirectory (Join-Path $RepoRootPath "dist\build-env\$name") $RepoRootPath
++  if ($Offline -and $FeatureTier -eq 'full' -and -not (Test-Path -LiteralPath (Join-Path $root 'Scripts\python.exe'))) {
++    return (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'MaineFamilyLawLLM\build-venvs\store')
++  }
++  return $root
++}
++
+ function Resolve-RepoBuildDirectory([string]$PathText, [string]$RepoRootPath) {
+   if (-not $PathText) { throw "Build directory is required." }
+   $repo = [System.IO.Path]::GetFullPath($RepoRootPath).TrimEnd('\')
+diff --git a/scripts/test-store-runtime.ps1 b/scripts/test-store-runtime.ps1
+index ebec1a549295c7a940219db7796d27d65a788fed..f1e3960d7bec9dfd9ee096a6dc3cf52e77be3300 100644
+--- a/scripts/test-store-runtime.ps1
++++ b/scripts/test-store-runtime.ps1
+@@ -2,7 +2,8 @@ param(
+   [string]$RepoRoot = "",
+   [string]$RuntimeRoot = "",
+   [string]$EvidenceRoot = "",
+-  [int]$SmokeTimeoutMs = 600000
++  [int]$SmokeTimeoutMs = 600000,
++  [string]$BuildPython = ""
+ )
+
+ Set-StrictMode -Version Latest
+@@ -118,7 +119,7 @@ if audit["status"] != "pass" or not audit["exact_regression_resolved"] or not au
+ '@
+ Set-Content -Path $assetAuditScript -Value $assetAuditPython -Encoding UTF8
+ $storeBuildPython = Join-Path $RepoRoot "dist\build-env\store\Scripts\python.exe"
+-$pythonExe = if (Test-Path -LiteralPath $storeBuildPython) { $storeBuildPython } else { "python" }
++$pythonExe = if ($BuildPython) { $BuildPython } elseif (Test-Path -LiteralPath $storeBuildPython) { $storeBuildPython } else { "python" }
+ & $pythonExe -B $assetAuditScript $runtimeInternal $assetAuditJson
+ if ($LASTEXITCODE -ne 0) {
+   throw "FOCAF packaged-runtime asset audit failed. See $assetAuditJson"
+diff --git a/store/pyinstaller/maine_family_law_llm.spec b/store/pyinstaller/maine_family_law_llm.spec
+index e36ef9808653c65e2b8ac7ff9ab57029a5ea32ac..d1f92782206c6bf2743148a4322da7ad3dc3e374 100644
+--- a/store/pyinstaller/maine_family_law_llm.spec
++++ b/store/pyinstaller/maine_family_law_llm.spec
+@@ -15,6 +15,10 @@ FEATURE_TIER = os.environ.get("MFL_STORE_FEATURE_TIER", "essential").strip().low
+ if FEATURE_TIER not in {"essential", "full"}:
+     raise ValueError(f"unsupported MFL_STORE_FEATURE_TIER: {FEATURE_TIER}")
+ FULL_DOCUMENT_INTELLIGENCE = FEATURE_TIER == "full"
++if not FULL_DOCUMENT_INTELLIGENCE and any(
++    importlib.util.find_spec(module) is not None for module in ("torch", "dateutil", "docling")
++):
++    raise ValueError("Essential Store builds require the isolated Essential build environment.")
+ BUNDLED_SPECIALIST_ROOT_TEXT = os.environ.get(
+     "MFL_STORE_BUNDLED_SPECIALIST_PACK_ROOT", ""
+ ).strip()
+@@ -215,7 +219,7 @@ if FULL_DOCUMENT_INTELLIGENCE:
+         datas += collect_data_files(package_name)
+ # ``docx`` is the import package; the installed distribution whose metadata
+ # must accompany the frozen runtime is named ``python-docx``.
+-for package_name in ("fastapi", "uvicorn", "httpx", "python-multipart", "pypdf", "pypdfium2", "cryptography", "python-docx", "docx-editor"):
++for package_name in ("fastapi", "uvicorn", "httpx", "python-multipart", "pypdf", "pypdfium2", "cryptography", "python-docx", "docx-editor", "tzdata"):
+     datas += copy_metadata(package_name)
+ if FULL_DOCUMENT_INTELLIGENCE:
+     for package_name in ("docling", "docling-slim", "docling-core", "docling-ibm-models", "docling-parse", "rapidocr", "presidio-analyzer", "tldextract", "ocrmypdf", "spacy", "sqlite-vec", "qdrant-client", "pikepdf", "fpdf2", "uharfbuzz"):
+diff --git a/store/pyinstaller/requirements-store-build.txt b/store/pyinstaller/requirements-store-build.txt
+index eef8a3fba8bb4ddffe62318cc5617d1f4cb6c07a..cdbd84a90de5ee0be16290966b8d93bf39a540e1 100644
+--- a/store/pyinstaller/requirements-store-build.txt
++++ b/store/pyinstaller/requirements-store-build.txt
+@@ -30,4 +30,5 @@ sqlite-vec>=0.1.9,<0.2
+ qdrant-client>=1.18.0,<2
+ pikepdf>=10.0.0,<11
+ fpdf2>=2.8.0,<3
++tzdata==2026.6
+ uharfbuzz>=0.41.0,<1
+diff --git a/tests/test_release_unattended_build.py b/tests/test_release_unattended_build.py
+index 7101248f1bab2e8191d6466d6da074ef0fb96f47..483c40f5499ccd606831b0e05869ada79f4d315f 100644
+--- a/tests/test_release_unattended_build.py
++++ b/tests/test_release_unattended_build.py
+@@ -127,23 +127,16 @@ def test_offline_build_requires_preexisting_environment_without_mutating_output(
+     sentinel = output / "preserve.txt"
+     sentinel.write_text("existing output", encoding="utf-8")
+     env = os.environ.copy()
+-    # Windows GetFolderPath reads the profile registry, not LOCALAPPDATA.
+-    # Redirect only the build-cache location in a copy of the real script;
+-    # never let a negative fixture start PyInstaller in the user's real venv.
++    # Redirect the tier-specific cache resolver in a copy of the real script
++    # so a negative fixture cannot use the user's build environment.
+     source = (ROOT / "scripts/build-store-runtime.ps1").read_text(encoding="utf-8")
+     cache_line = next(line for line in source.splitlines() if line.startswith("$venvRoot = "))
+-    legacy_cache_line = next(
+-        line for line in source.splitlines() if line.startswith("$legacyVenvRoot = ")
+-    )
+     missing_cache = tmp_path / "missing-build-environment"
+     fixture_script = tmp_path / "build-store-runtime.ps1"
+     fixture_script.write_text(
+         source.replace(
+             cache_line,
+             "$venvRoot = '" + str(missing_cache).replace("'", "''") + "'",
+-        ).replace(
+-            legacy_cache_line,
+-            "$legacyVenvRoot = '" + str(missing_cache).replace("'", "''") + "'",
+         ),
+         encoding="utf-8",
+     )
+diff --git a/tests/test_store_packaging.py b/tests/test_store_packaging.py
+index adb22ec4e899b9ebcff469c3a91cb1e57845e802..b01c695c5f713838b6653131652161e3eb1d9f91 100644
+--- a/tests/test_store_packaging.py
++++ b/tests/test_store_packaging.py
+@@ -5,8 +5,11 @@ import os
+ import importlib.util
+ import zipfile
+ from pathlib import Path
++from types import SimpleNamespace
+ from xml.etree import ElementTree
+
++import pytest
++
+
+ REPO_ROOT = Path(__file__).resolve().parents[1]
+
+@@ -237,6 +240,29 @@ def test_store_smoke_workflow_reports_actual_bundle_boundary(tmp_path, monkeypat
+     assert payload["external_data_boundary_verification"] is expected_external
+
+
++@pytest.mark.parametrize("started_now", [True, False])
++def test_store_smoke_request_failure_only_stops_its_own_service(tmp_path, monkeypatch, started_now):
++    from app import store_entrypoint as entry
++    from maine_family_law_llm import case_corpus_builder
++
++    context = SimpleNamespace(runtime_data_root=tmp_path, bundle_root=tmp_path / "bundle")
++    service = SimpleNamespace(url="http://127.0.0.1:8000/", started_now=started_now)
++    stopped = []
++    monkeypatch.setattr(entry, "build_runtime_context", lambda: context)
++    monkeypatch.setattr(entry, "configure_runtime_environment", lambda ctx: ctx)
++    monkeypatch.setattr(case_corpus_builder, "create_sample_case_build", lambda *a, **kw: object())
++    monkeypatch.setattr(entry, "ensure_local_service", lambda ctx: service)
++    monkeypatch.setattr(entry, "stop_local_service", stopped.append)
++
++    def unavailable(*args):
++        raise OSError("synthetic request failure")
++
++    monkeypatch.setattr(entry, "_post_json", unavailable)
++    with pytest.raises(OSError, match="synthetic request failure"):
++        entry._run_smoke_workflow()
++    assert stopped == ([context] if started_now else [])
++
++
+ def test_uninstall_script_does_not_delete_user_external_case_folders() -> None:
+     script = (REPO_ROOT / "scripts" / "uninstall-test-msix.ps1").read_text(encoding="utf-8")
+     assert "Remove-AppxPackage" in script
+@@ -400,10 +426,14 @@ def test_store_runtime_includes_multipart_support_for_record_upload_routes() ->
+
+ def test_build_store_runtime_script_stops_existing_packaged_runtime_processes() -> None:
+     script = (REPO_ROOT / "scripts" / "build-store-runtime.ps1").read_text(encoding="utf-8")
++    workspace = (REPO_ROOT / "scripts" / "store-build-workspace.ps1").read_text(encoding="utf-8")
+     assert "Stop-StoreRuntimeProcesses" in script
+     assert 'StartsWith($normalizedRoot' in script
+     assert "Stop-Process -Id $process.Id -Force" in script
+-    assert "MaineFamilyLawLLM\\build-venvs\\store" in script
++    assert "Get-StoreBuildEnvironment $RepoRoot $FeatureTier" in script
++    assert "MaineFamilyLawLLM\\build-venvs\\store" in workspace
++    assert "$FeatureTier -eq 'full'" in workspace
++    assert "'store-essential'" in workspace
+     assert 'Join-Path $RepoRoot ".venv-store-build"' not in script
+     assert "Initialize-RepoBuildEnvironment" in script
+     assert "-B -m PyInstaller" in script
+diff --git a/store/pyinstaller/requirements-store-essential.txt b/store/pyinstaller/requirements-store-essential.txt
+new file mode 100644
+index 0000000000000000000000000000000000000000..f7ac334281b769b8c52bdf244fd673864adc800f
+--- /dev/null
++++ b/store/pyinstaller/requirements-store-essential.txt
+@@ -0,0 +1,18 @@
++PyInstaller==6.21.0
++pyinstaller-hooks-contrib==2026.6
++fastapi==0.139.2
++starlette==1.3.1
++uvicorn==0.51.0
++python-multipart>=0.0.20,<0.1
++httpx==0.28.1
++pypdf>=6.16.1,<7
++pypdfium2==5.12.1
++cryptography>=50,<51
++python-docx>=1.2.0,<2
++docx-editor>=0.7.1,<0.8
++defusedxml==0.7.1
++h2>=4.4.1,<5
++Pillow==12.3.0
++psutil>=6,<8
++fpdf2>=2.8.0,<3
++tzdata==2026.6
