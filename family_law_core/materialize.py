@@ -364,6 +364,15 @@ def materialize(jurisdiction: str, source_repo: Path, output: Path) -> dict:
         modules[harness_path] = hashlib.sha256(harness).hexdigest()
     modules.update(install_pack_runtime(app, HEALTH_ADAPTERS[jurisdiction][0], jurisdiction, ADAPTERS[jurisdiction][0]))
     if jurisdiction == "US-ME":
+        metadata = app / "pyproject.toml"
+        original = metadata.read_bytes()
+        if _git_blob_id(original) != "76d9ee94dd72c2b27daa4691abbc45f0b37f9417":
+            raise ValueError("Maine dependency metadata changed")
+        # FastAPI validates file upload routes when importing the gateway.
+        api = b"\napi = [\n"
+        content = original.replace(api, api + b'  "python-multipart>=0.0.20,<1",\n')
+        metadata.write_bytes(content)
+        modules["pyproject.toml"] = hashlib.sha256(content).hexdigest()
         # Two filing-positive controls share this synthetic payload. The gate
         # requires a completed privacy report in addition to the boolean.
         relative = "tests/test_pass37_pass38_drafting_filing_gate.py"

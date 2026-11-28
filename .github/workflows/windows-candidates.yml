@@ -5,7 +5,25 @@ permissions:
   contents: read
 
 jobs:
+  retrieve:
+    runs-on: ubuntu-latest
+    permissions:
+      # GitHub limits access to draft release assets to collaborators with push access.
+      contents: write
+    steps:
+      - name: Stage the private draft inputs for the read-only test workers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download qa-input-39a7366 --repo "$GITHUB_REPOSITORY" --pattern '*.msix' --dir packages
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sealed-inputs-${{ github.run_id }}
+          path: packages/*.msix
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
   installed:
+    needs: retrieve
     runs-on: windows-2025
     timeout-minutes: 65
     strategy:
@@ -40,15 +58,17 @@ jobs:
           python -m pip install .
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -B -m family_law_core.materialize --jurisdiction ${{ matrix.state }} --source-repo dist/donor --output dist/state
-      - name: Retrieve and verify the original unsigned MSIX
+      - uses: actions/download-artifact@v4
+        with:
+          name: sealed-inputs-${{ github.run_id }}
+          path: dist/sealed
+      - name: Verify the original unsigned MSIX
         env:
-          GH_TOKEN: ${{ github.token }}
           PACKAGE: ${{ matrix.package }}
           EXPECTED_SHA256: ${{ matrix.sha256 }}
         run: |
           $dir = New-Item -Type Directory -Path dist/state/app/dist/core-candidate/msix -Force
-          gh release download qa-input-39a7366 --pattern $env:PACKAGE --dir $dir.FullName
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item -LiteralPath (Join-Path dist/sealed $env:PACKAGE) -Destination $dir.FullName
           $digest = (Get-FileHash -LiteralPath (Join-Path $dir $env:PACKAGE)).Hash
           if ($digest -ne $env:EXPECTED_SHA256) { throw 'Candidate digest mismatch.' }
           Write-Host "$env:PACKAGE $digest"

@@ -73,7 +73,7 @@ jobs:
           --output dist/state
       - name: Install declared state dependencies
         run: >-
-          python -m pip install "./dist/donor[api,dev]"
+          python -m pip install "./dist/state/app[api,dev]"
           "psutil>=6,<8" "fpdf2>=2.8,<3" "Pillow>=12.3,<13" "jsonschema>=4,<5"
       - name: Check installed dependencies
         run: python -m pip check
