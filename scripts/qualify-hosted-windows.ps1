@@ -52,5 +52,8 @@ if (Test-Path -LiteralPath $tool -PathType Leaf) {
     $outcome = if ($process.ExitCode -eq 0) { 'completed' } else { 'failed' }
     $reason = "Native process exit $($process.ExitCode)"
 }
+if ((Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash.ToLowerInvariant() -cne $digest) {
+    throw 'Maine candidate changed during qualification.'
+}
 & python -B (Join-Path $root 'scripts/verify-native-wack.py') --package $package --output-root $wack --execution-status $outcome --reason $reason --output (Join-Path $wack 'wack-result.json')
 if ($LASTEXITCODE -ne 0) { throw 'Maine WACK did not qualify this package.' }

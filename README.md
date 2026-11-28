@@ -69,8 +69,9 @@ state-specific integrations before they can consume selected packs.
 The Windows build workflow exercises the unpacked package, keyboard access to
 pack selection, chat streaming and a changed-source refusal. Its hosted
 qualification step also runs the product's isolated install checks and native
-WACK. The shared reader checks the native report's application identity,
-version, full-run status and individual results against the tested MSIX.
+WACK. The shared reader verifies the native report's package identity,
+publisher, architecture and reported file hashes against the tested MSIX.
+It requires coverage of all 24 Desktop Bridge tests in the qualified SDK.
 A failed optional test blocks the engineering gate even if the SDK reports
 an overall pass. The recorded package hash distinguishes a QA identity from
 the unsigned candidate.
@@ -91,13 +92,16 @@ desktop. Supply the original candidate digest from its build receipt.
 
 Pass `-OfflineFixtures` with a directory containing `fictional-document.png`
 and `fictional-speech.wav` to exercise the installed engines with networking
-disconnected. The image must read “FICTIONAL DOCUMENT NUMBER TWO.” The recording
-must say “The fictional record contains two documents.”
+disconnected. Both installed engine checks are required for a passing client
+qualification. The image must read “FICTIONAL DOCUMENT NUMBER TWO.” The
+recording must say “The fictional record contains two documents.”
 
 Copy the guest's `evidence/` directory and `isolated-qa.msix` to the test
 workspace. Run the verifier from the repository root. It checks the original
 and test-signed package block maps, recorded installation, cleanup, identities,
-digests and every native WACK result. A blocked result exits with code 1.
+digests and every native WACK result. The client must record the native report
+digest during the test run. Historical receipts without the digest can still be
+inspected. A blocked result exits with code 1.
 
 ```powershell
 python -B -m scripts.checks.verify_client_qualification --jurisdiction US-NH --candidate $candidate --qa dist/run/isolated-qa.msix --evidence dist/run/evidence --output dist/run/verified.json

@@ -84,10 +84,12 @@ def verify(state: str, candidate: Path, qa: Path, evidence: Path) -> dict:
     if normalized(original_manifest) != normalized(qa_manifest):
         raise ValueError("Unexpected QA manifest change")
     native = parse_wack_report(package=qa, output_root=evidence, execution_status=report["wack_execution"])
+    report_hash = native["report"]["sha256"]
+    native_report_bound = bool(report_hash and report_hash == report.get("wack_report_sha256"))
     engines = report.get("offline_engines", {})
     offline_engines_passed = None
-    if report.get("offline_engines_requested"):
-        offline_engines_passed = all(
+    if report.get("offline_engines_requested") is True:
+        offline_engines_passed = engines.get("status") == "pass" and all(
             member in actual and engines.get(engine, {}).get("status") == "pass"
             and engines[engine].get("sha256") == actual[member]
             for engine, member in (
@@ -96,12 +98,14 @@ def verify(state: str, candidate: Path, qa: Path, evidence: Path) -> dict:
             )
         )
     lifecycle = (report.get("lifecycle") == "pass" and report.get("cleanup") is True
-                 and report.get("verified_payload_files") == len(actual) and report["session_id"] > 0
-                 and offline_engines_passed is not False)
-    return {"status": "pass" if lifecycle and native["status"] == "pass" else "blocked",
+                 and report.get("verified_payload_files") == len(actual) and report["session_id"] > 0)
+    passed = (lifecycle and offline_engines_passed is True and native_report_bound
+              and native["status"] == "pass")
+    return {"status": "pass" if passed else "blocked",
             "candidate_sha256": original_hash, "qa_sha256": qa_hash, "jurisdiction": state,
             "payload_members_matched": len(actual), "installed_lifecycle_passed": lifecycle,
             "offline_engines_passed": offline_engines_passed,
+            "native_report_bound": native_report_bound,
             "native_wack": native, "microsoft_certified": False}
 
 

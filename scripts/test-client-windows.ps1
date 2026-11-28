@@ -215,6 +215,10 @@ try {
         $stdout.GetAwaiter().GetResult() | Set-Content (Join-Path $out 'appcert.stdout')
         $stderr.GetAwaiter().GetResult() | Set-Content (Join-Path $out 'appcert.stderr')
         $report.wack_execution = if ($p.ExitCode -eq 0 -and (Test-Path -LiteralPath $xml)) {'completed'} else {'failed'}
+        if ($report.wack_execution -eq 'completed') {
+            if ((Digest $qa) -cne $report.qa_sha256) { throw 'QA MSIX changed during the WACK run.' }
+            $report.wack_report_sha256 = Digest $xml
+        }
     } finally { $p.Dispose() }
 } catch { $report.error = $_.Exception.Message }
 finally {

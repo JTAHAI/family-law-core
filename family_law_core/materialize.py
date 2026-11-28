@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import stat
 import subprocess
 import tempfile
@@ -64,8 +65,14 @@ EVAL_ROOT_BLOBS = {
     "US-NH": "9e85eebf2057bc936c606a919584e79cd6a3c8a3",
 }
 MODEL_ROOT_BLOBS = {
-    "US-ME": "3517ae757a208d9a0fcd5e2dd51a9983d8e529cf",
+    "US-ME": "219ce68771bec559d99a087efa23586e7a218e55",
     "US-NH": "d36b3350f2e2281ddc577b8eabfc99c71ba17137",
+}
+MAINE_MODEL_PATCH_OUTPUTS = {
+    "app/api/routes/models.py": "831e90094b23b20b3af59b51b433028846fd9b98",
+    "legal/model_orchestration/store.py": MODEL_ROOT_BLOBS["US-ME"],
+    "tests/test_production_api_gateway.py": "949c3b5f787c806c457b7f19b3ce6459fc210af9",
+    "tests/test_v650_local_intelligence_control_center.py": "fdb0bed10a0bca65d50f016b1ab0cbd33a70e559",
 }
 PACK_CATALOG_BLOBS = {
     "US-ME": "4b69801a8713656bf10bb194cbd79c418bf62f1d",
@@ -220,6 +227,26 @@ def _materialize_external_root_checks(app: Path, jurisdiction: str) -> dict[str,
     return digests
 
 
+def _apply_maine_model_patch(app: Path) -> dict[str, str]:
+    # The source tree has already been checked byte-for-byte against its pin.
+    # Stop Git discovery at the generated directory to keep the patch out of
+    # any containing checkout.
+    env = {key: value for key, value in os.environ.items() if not key.upper().startswith("GIT_")}
+    env["GIT_CEILING_DIRECTORIES"] = str(app.parent)
+    patch = files("family_law_core").joinpath("maine-model-store.patch").read_bytes()
+    subprocess.run(
+        ["git", "-c", "core.autocrlf=false", "apply", "--whitespace=error", "-"],
+        input=patch, cwd=app, env=env, check=True, timeout=30,
+    )
+    digests = {}
+    for relative, expected in MAINE_MODEL_PATCH_OUTPUTS.items():
+        content = (app / relative).read_bytes()
+        if _git_blob_id(content) != expected:
+            raise ValueError(f"Maine model store patch differs at {relative}")
+        digests[relative] = hashlib.sha256(content).hexdigest()
+    return digests
+
+
 def _materialize_pack_signatures(app: Path, jurisdiction: str) -> dict[str, str]:
     relative = Path("legal/jurisdiction")
     catalog = app / relative / "packs.py"
@@ -348,6 +375,8 @@ def materialize(jurisdiction: str, source_repo: Path, output: Path) -> dict:
         target.write_bytes(content)
         modules[f"legal/{relative}"] = hashlib.sha256(content).hexdigest()
     modules.update(_materialize_health(app, jurisdiction))
+    if jurisdiction == "US-ME":
+        modules.update(_apply_maine_model_patch(app))
     modules.update(_materialize_external_root_checks(app, jurisdiction))
     modules.update(_materialize_pack_signatures(app, jurisdiction))
     native_parser = files("family_law_core").joinpath("native_wack.py").read_bytes()
