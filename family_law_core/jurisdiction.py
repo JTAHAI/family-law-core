@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 
@@ -65,10 +65,10 @@ class BoundJurisdiction:
 def bind_jurisdiction(
     *,
     expected_jurisdiction: str,
-    trusted_keys: Mapping[str, bytes],
+    trusted_keys: Mapping[str, bytes | str],
     signed_manifest: bytes,
     selection: Mapping[str, object],
-    components: Mapping[str, bytes],
+    components: Mapping[str, bytes] | Callable[[], Mapping[str, bytes]],
 ) -> BoundJurisdiction:
     """Use caller-provisioned trust and an already authenticated matter selection.
 
@@ -121,7 +121,7 @@ def bind_jurisdiction(
     ):
         raise PackBindingError("pack_matter_selection_mismatch")
 
-    snapshot = dict(components)
+    snapshot = dict(components() if callable(components) else components)
     if snapshot.keys() != COMPONENTS:
         raise PackBindingError("pack_components_incomplete")
     for name, content in snapshot.items():

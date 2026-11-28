@@ -30,7 +30,7 @@ jobs:
             repository: JTAHAI/nh-family-law-llm
             commit: 50b95093f0b9b63b8bb51cc44eca8a3aeaa4cc01
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 55
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
         with:
@@ -114,6 +114,15 @@ jobs:
           }
           python -B scripts/run-v8-tracked-docx-e2e.py --runtime-executable $launchers[0].FullName --package $packages[0].FullName --output dist/core-candidate/evidence/core-tracked-docx.json
           if ($LASTEXITCODE -ne 0) { throw 'Frozen Windows qualification failed.' }
+      - name: Exercise source lookup from the sealed MSIX
+        if: ${{ runner.os == 'Windows' && inputs.build_windows }}
+        shell: pwsh
+        run: |
+          $sdkRoot = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin'
+          $sdk = Get-ChildItem -Path "$sdkRoot/*/x64/makeappx.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+          $package = Get-ChildItem -LiteralPath dist/state/app/dist/core-candidate/msix -File -Filter *.msix
+          python -B -m scripts.checks.qualify_packaged_lookup --jurisdiction "${{ matrix.state.jurisdiction }}" --package $package.FullName --makeappx $sdk.FullName --output dist/packaged-lookup
+          if ($LASTEXITCODE -ne 0) { throw 'Packaged citation lookup failed.' }
       - name: Preserve test receipts
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
@@ -127,6 +136,7 @@ jobs:
             dist/state/qualification-*/dependencies.json
             dist/state/app/dist/core-candidate/evidence/test-summary.txt
             dist/state/app/dist/core-candidate/evidence/core-tracked-docx.json
+            dist/packaged-lookup/qualification.json
           if-no-files-found: error
       - name: Preserve the exact unsigned MSIX
         if: ${{ runner.os == 'Windows' && inputs.build_windows && !cancelled() && hashFiles('dist/state/app/dist/core-candidate/msix/*.msix') != '' }}

@@ -50,10 +50,53 @@ citation profile binds the parser implementation to
 the jurisdiction. Existing parsers are preserved in the two state-pack folders.
 Each product's activation route requires the signed pack ID to match the
 requested ID and rejects a pack signed for a different jurisdiction.
-Product answering and drafting still need to consume that binding and perform
-their existing authority and currentness checks. Independent legal review
-remains required. Separate Windows package and installed-app qualification is
-required for each product.
+The two generated desktop products offer an explicit selected-pack citation
+lookup in the jurisdiction-pack control. Enter the matter ID used at activation
+and enable lookup before sending the chat question. Each request checks the
+tenant's encrypted selection, current trust keys, component bytes, source
+snapshot and signed date window. The HTTP and streaming chat routes use the
+same lookup. An explicitly scoped request to an unsupported JSON mutation route
+is blocked. Ordinary unscoped product workflows still use their existing state
+implementations. Drafting, calculations, and filing exports need qualified
+state-specific integrations before they can consume selected packs.
+
+## Develop and inspect a state pack
+
+The core accepts the 50 US state identifiers. Maine and New Hampshire have
+Windows product definitions. The other 48 can use the core package and CLI.
+Production release requires independently sourced and reviewed state content
+and separate application qualification.
+
+```powershell
+family-law-packs list-states
+family-law-packs new-state --jurisdiction US-VT --output D:/pack-development/vermont
+```
+
+The output directory must be new and its parent must exist. The generator
+writes seven content-addressed JSON objects and an unsigned, reference-only
+manifest in `packs/`. It creates no authorities, private keys or trust records.
+Source data, publisher keys and selections stay outside the application.
+
+For an externally provisioned pack, `objects/<sha256>` holds exact source and
+component bytes. The signed `family-law-core.literal-citations.v1` profile
+lists the exact citation strings in `citations`. The signed citation index maps
+those strings to source IDs. The forms catalog maps form IDs to source IDs in
+`forms`. Each component includes its jurisdiction. A source manifest entry
+contains `source_url`, `sha256`, `effective_on`, `checked_on`, `current_through`
+and `ends_before`. Dates use YYYY-MM-DD. The first three dates are inclusive.
+`ends_before` is an exclusive transition date or JSON null. The lookup reads
+the original local bytes and verifies the digest each time. The URL is
+provenance supplied by the signer. Independent review establishes whether
+the source is authoritative and supports a particular proposition.
+
+Use the published pack ID, version, component-manifest digest and independently
+provisioned public key. The CLI returns a review receipt, exact source hash
+and date window or exits with a blocking reason. It does not access case data.
+
+```powershell
+family-law-packs lookup --catalog $catalog --jurisdiction US-VT --pack-id $packId --pack-version $version --component-manifest-hash $digest --citation $citation
+family-law-packs lookup --catalog $catalog --jurisdiction US-VT --pack-id $packId --pack-version $version --component-manifest-hash $digest --form $formId
+```
 
 The copied modules have attribution to Maine Family Law LLM and New Hampshire
 Family Law LLM. The original license and notice files are in `licenses/`.

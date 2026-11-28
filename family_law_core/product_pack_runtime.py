@@ -1,0 +1,137 @@
+"""Generate the selected-pack entry point in the two pinned desktop products."""
+
+import hashlib
+from importlib.resources import files
+from pathlib import Path
+
+
+def _replace(source: str, old: str, new: str) -> str:
+    if source.count(old) != 1:
+        raise ValueError(f"Selected-pack integration point changed: {old[:64]}")
+    return source.replace(old, new)
+
+
+def install_pack_runtime(app: Path, product: str, jurisdiction: str, adapter: str) -> dict[str, str]:
+    """Install a minimal, wheel-independent runtime into the generated application."""
+    installed = {}
+
+    def write(path: Path, data: bytes):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        installed[path.relative_to(app).as_posix()] = hashlib.sha256(data).hexdigest()
+
+    package = files("family_law_core")
+    for relative in (
+        "__init__.py", "states.py", "jurisdiction.py", "pack_workspace.py", "pack_signatures.py",
+        "source_lookup.py", "pack_scope.py", "state_packs/__init__.py", f"state_packs/{adapter}/citation_parser.py",
+        "security/strict_json.py", "security/durable_io.py",
+    ):
+        write(app / "family_law_core" / relative, package.joinpath(*relative.split("/")).read_bytes())
+
+    for root in (app / "src" / product, app / product):
+        api = root / "api.py"
+        source = api.read_text(encoding="utf-8")
+        anchor = "            request._body = body"
+        source = _replace(source, anchor, '''            if not request.scope.get("state", {}).get("pack_scope_checked"):
+                from family_law_core.pack_scope import scope_error
+                reason = scope_error(request.url.path, body)
+                if reason:
+                    return JSONResponse(status_code=409, content={"detail": reason})
+''' + anchor)
+        source = _replace(source, "class AskRequest(BaseModel):",
+                          "class AskRequest(BaseModel):\n    pack_matter_id: str | None = Field(default=None, min_length=3, max_length=80)")
+        for name in ("ask", "ask_stream", "api_ask", "api_chat"):
+            source = _replace(source, f"def {name}(payload: AskRequest)",
+                              f"def {name}(payload: AskRequest, request: Request = None)")
+        for name in ("api_ask", "api_chat"):
+            anchor = f"def {name}(payload: AskRequest, request: Request = None) -> dict[str, Any]:\n        return ask(payload)"
+            source = _replace(source, anchor, anchor.replace("return ask(payload)", "return ask(payload, request)"))
+        anchor = "        question_result = harden_text_input(payload.question, max_length=MAX_INTAKE_CHARS)"
+        start = source.index("    def ask(payload: AskRequest,")
+        before, after = source[:start], source[start:]
+        helper = """        if payload.pack_matter_id is not None:
+            from ._selected_pack import selected_pack_answer
+            if request is None:
+                raise HTTPException(status_code=403, detail="pack_request_identity_required")
+            identity = _require_local_dashboard_identity(request)
+            if identity["role"] not in {"admin", "attorney", "reviewer"}:
+                raise HTTPException(status_code=403, detail="reviewer_role_required")
+            return selected_pack_answer(identity["tenant_id"], payload.pack_matter_id, payload.question)
+"""
+        source = before + _replace(after, anchor, helper + anchor)
+        # Surface binding failures before committing HTTP 200 to a streaming response.
+        anchor = "return StreamingResponse(\n            iter_stream_answer_events(payload, ask),"
+        source = _replace(source, anchor, """runner = ask
+        if payload.pack_matter_id is not None:
+            bound_response = ask(payload, request)
+            runner = lambda _: bound_response
+        return StreamingResponse(
+            iter_stream_answer_events(payload, runner),""")
+        write(api, source.encode())
+
+        prefix = "NHFL" if jurisdiction == "US-NH" else "MFL"
+        bridge = f'''"""Connect desktop identity and encrypted selection to core source lookup."""
+
+import os
+from pathlib import Path
+
+from fastapi import HTTPException
+from family_law_core.jurisdiction import PackBindingError
+from family_law_core.pack_workspace import load_selection, local_catalog_path
+from family_law_core.source_lookup import lookup_sources
+from legal.jurisdiction.packs import (
+    JurisdictionPackCatalog, JurisdictionPackError, JurisdictionPackSelectionStore,
+)
+
+
+def selected_pack_answer(tenant: str, matter: str, question: str) -> dict:
+    configured = os.environ.get("{prefix}_JURISDICTION_PACK_ROOT", "").strip()
+    if not configured:
+        raise HTTPException(status_code=409, detail="jurisdiction_pack_root_required")
+    try:
+        store = JurisdictionPackSelectionStore()
+        selection = store.status(tenant_id=tenant, matter_id=matter)["selection"]
+        project = os.environ.get("{prefix}_PROJECT_ROOT") or Path(__file__).resolve().parents[2]
+        catalog = JurisdictionPackCatalog(local_catalog_path(Path(configured)), project_root=project)
+        bound = load_selection(catalog.root, "{jurisdiction}", selection)
+        return lookup_sources(bound, question, catalog.root)
+    except (PackBindingError, JurisdictionPackError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+'''
+        write(root / "_selected_pack.py", bridge.encode())
+        js = root / "ui" / "workbench.js"
+        source = js.read_text(encoding="utf-8")
+        anchor = '<button class="secondary" id="jurisdiction-pack-list"'
+        source = _replace(source, anchor, '<label><input type="checkbox" id="pack-chat-lookup" /> '
+                          'Use this matter’s selected pack for citation lookup in chat</label>' + anchor)
+        anchor = "const streamed = await fetchAnswerStream({"
+        source = _replace(source, anchor, """const usePack = document.getElementById('pack-chat-lookup')?.checked;
+        const streamed = await fetchAnswerStream({
+          ...(usePack ? {pack_matter_id: document.getElementById('jurisdiction-pack-matter-id').value.trim()} : {}),""")
+        anchor = "headers: localRequestHeaders({'Content-Type': 'application/json', 'Accept': 'text/event-stream'}),"
+        source = _replace(source, anchor, """headers: localRequestHeaders({
+            'Content-Type': 'application/json', 'Accept': 'text/event-stream',
+            ...(payload.pack_matter_id !== undefined ? {'X-Tenant-Id': 'local_release_evaluation'} : {})
+          }),""")
+        write(js, source.encode())
+
+    gateway = app / "app/api/local_gateway.py"
+    source = gateway.read_text(encoding="utf-8")
+    anchor = "            delivered = False"
+    source = _replace(source, anchor, '''            from family_law_core.pack_scope import scope_error
+            reason = scope_error(path, body)
+            if reason:
+                await deny(409, reason)
+                return
+            scope["state"]["pack_scope_checked"] = True
+''' + anchor)
+    write(gateway, source.encode())
+
+    spec = app / "store" / "pyinstaller" / (product + ".spec")
+    source = spec.read_text(encoding="utf-8")
+    anchor = 'datas += collect_source_package_files(ROOT / "legal", destination="src/legal")'
+    source = _replace(source, anchor, anchor + '\ndatas += collect_source_package_files(ROOT / "family_law_core", destination="family_law_core")')
+    anchor = "hiddenimports = sorted(set(hiddenimports))"
+    source = _replace(source, anchor, f'hiddenimports.append("family_law_core.state_packs.{adapter}.citation_parser")\n' + anchor)
+    write(spec, source.encode())
+    return installed

@@ -87,6 +87,7 @@ def run(generated: Path, *, full: bool) -> int:
     })
     targets = ["tests"] if full else [f"tests/{name}" for name in COMMON_TESTS]
     targets.append(str(ROOT / "scripts/checks/test_pack_activation.py"))
+    targets.append(str(ROOT / "scripts/checks/test_selected_pack_chat.py"))
     pytest = [sys.executable, "-B", "-m", "pytest", "-ra", "--tb=short", "-c", str(app / "pyproject.toml")]
     commands = [[*pytest, *targets, f"--basetemp={work / 'fixtures'}", f"--junitxml={work / 'results.xml'}"]]
     if full and receipt["jurisdiction"] == "US-ME":

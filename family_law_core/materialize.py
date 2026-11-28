@@ -15,6 +15,7 @@ from zipfile import ZipFile
 
 from family_law_core import __version__
 from family_law_core.products import PRODUCTS
+from family_law_core.product_pack_runtime import install_pack_runtime
 from family_law_core.state_packs import ADAPTERS, citation_adapter_bytes
 
 # Guard every replacement against unreviewed changes in either donor.
@@ -349,6 +350,19 @@ def materialize(jurisdiction: str, source_repo: Path, output: Path) -> dict:
     modules.update(_materialize_health(app, jurisdiction))
     modules.update(_materialize_external_root_checks(app, jurisdiction))
     modules.update(_materialize_pack_signatures(app, jurisdiction))
+    modules.update(install_pack_runtime(app, HEALTH_ADAPTERS[jurisdiction][0], jurisdiction, ADAPTERS[jurisdiction][0]))
+    if jurisdiction == "US-ME":
+        # Two filing-positive controls share this synthetic payload. The gate
+        # requires a completed privacy report in addition to the boolean.
+        relative = "tests/test_pass37_pass38_drafting_filing_gate.py"
+        fixture = app / relative
+        content = fixture.read_bytes()
+        anchor = b'        "privacy_review_complete": True,\n        "authority_matrix":'
+        if content.count(anchor) != 1:
+            raise ValueError("Maine filing fixture changed")
+        content = content.replace(anchor, b'        "privacy_report": {"status": "checked", "blockers": []},\n' + anchor)
+        fixture.write_bytes(content)
+        modules[relative] = hashlib.sha256(content).hexdigest()
     receipt = {
         "schema_version": "family-law-core.materialization.v1",
         "jurisdiction": jurisdiction,
