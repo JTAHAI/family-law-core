@@ -53,3 +53,8 @@ def test_client_native_result_requires_candidate_payload_equivalence(tmp_path, c
         result = verify(state, candidate, qa, tmp_path)
         assert result["installed_lifecycle_passed"] and result["payload_members_matched"] == 1
         assert result["status"] == "blocked" and not result["microsoft_certified"]
+        receipt["offline_engines_requested"] = True
+        (tmp_path / "client.json").write_text(json.dumps(receipt))
+        result = verify(state, candidate, qa, tmp_path)
+        assert result["offline_engines_passed"] is False
+        assert result["installed_lifecycle_passed"] is False

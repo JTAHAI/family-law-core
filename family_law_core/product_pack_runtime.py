@@ -179,6 +179,31 @@ def selected_pack_answer(tenant: str, matter: str, question: str) -> dict:
 ''' + anchor)
     write(gateway, source.encode())
 
+    staging = app / "scripts/stage-whisper-vc-runtime.ps1"
+    write(staging, package.joinpath("windows-whisper-runtime.ps1").read_bytes())
+    provision = app / "scripts/provision-whisper-engine.ps1"
+    source = provision.read_text(encoding="utf-8")
+    anchor = "$manifest = [ordered]@{"
+    source = _replace(source, anchor, '''. (Join-Path $PSScriptRoot "stage-whisper-vc-runtime.ps1")
+$redistributables = Install-WhisperVisualCppRuntime $Destination
+
+''' + anchor + '\n  visual_cpp_runtime = $redistributables')
+    write(provision, source.encode())
+
+    if jurisdiction == "US-ME":
+        auth = package.joinpath("security/authenticode.py").read_bytes()
+        write(app / "family_law_core/security/authenticode.py", auth)
+        installer = app / "legal/local_ai/installer.py"
+        source = installer.read_text(encoding="utf-8")
+        start = source.index("def signature_valid(path):\n")
+        end = source.index("\n\ndef engine_path():", start)
+        source = source[:start] + '''def signature_valid(path):
+    from family_law_core.security.authenticode import verified_publisher
+
+    return verified_publisher(path) == "Ollama Inc."
+''' + source[end:]
+        write(installer, source.encode())
+
     spec = app / "store" / "pyinstaller" / (product + ".spec")
     source = spec.read_text(encoding="utf-8")
     launcher_manifest = spec.parent / "windows-app.manifest"
@@ -193,5 +218,16 @@ def selected_pack_answer(tenant: str, matter: str, question: str) -> dict:
     source = _replace(source, anchor, anchor + '\ndatas += collect_source_package_files(ROOT / "family_law_core", destination="family_law_core")')
     anchor = "hiddenimports = sorted(set(hiddenimports))"
     source = _replace(source, anchor, f'hiddenimports.append("family_law_core.state_packs.{adapter}.citation_parser")\n' + anchor)
+    # These source tools are used by the build/test harness, which operates
+    # outside the app. The runtime offers no entry point for these modules.
+    anchor = 'datas += collect_source_package_files(ROOT / "legal", destination="src/legal")'
+    tooling = '''
+qualification_only = {
+    ROOT / "src" / PRODUCT / name
+    for name in ("install_lifecycle_qualification.py", "installed_runtime.py", "package_optimization.py")
+}
+datas = [(source, target) for source, target in datas if Path(source) not in qualification_only]
+'''.replace("PRODUCT", repr(product))
+    source = _replace(source, anchor, tooling + anchor)
     write(spec, source.encode())
     return installed

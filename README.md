@@ -34,7 +34,10 @@ generated application. It uses the selected interpreter's installed state-app
 test dependencies. Pass `--full` to run the entire state application's suite.
 
 Use each generated application's existing `scripts/build-msix.ps1` from its
-`app/` directory to build an unsigned Essential candidate. The portable
+`app/` directory to build an unsigned Essential candidate. Install Visual
+Studio C++ Build Tools with the x64 CRT and OpenMP redistributable files on
+the build machine. The build stages the signed libraries beside the pinned
+Whisper executable and records their versions and hashes. The portable
 exporter takes that MSIX, its passing build summary, and the materialization
 receipt. It writes a ZIP beside the receipt, restores Windows filenames from
 the package block map, and verifies every shipped byte against the sealed
@@ -85,6 +88,11 @@ desktop. Supply the original candidate digest from its build receipt.
 ```powershell
 ./scripts/test-client-windows.ps1 -Jurisdiction US-NH -Package $candidate -Sha256 $sha256 -Work C:/FLQ/run
 ```
+
+Pass `-OfflineFixtures` with a directory containing `fictional-document.png`
+and `fictional-speech.wav` to exercise the installed engines with networking
+disconnected. The image must read “FICTIONAL DOCUMENT NUMBER TWO.” The recording
+must say “The fictional record contains two documents.”
 
 Copy the guest's `evidence/` directory and `isolated-qa.msix` to the test
 workspace. Run the verifier from the repository root. It checks the original

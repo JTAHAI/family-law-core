@@ -4,7 +4,8 @@ param(
     [Parameter(Mandatory)][ValidateSet('US-ME','US-NH')][string]$Jurisdiction,
     [Parameter(Mandatory)][string]$Package,
     [Parameter(Mandatory)][ValidatePattern('^[0-9a-fA-F]{64}$')][string]$Sha256,
-    [Parameter(Mandatory)][string]$Work
+    [Parameter(Mandatory)][string]$Work,
+    [string]$OfflineFixtures
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -32,7 +33,8 @@ if ((Get-AppxPackage -Name $expectedName) -or (Get-AppxPackage -Name $qaName)) {
 }
 $report = [ordered]@{status='blocked'; jurisdiction=$Jurisdiction; candidate_sha256=$Sha256.ToLowerInvariant();
     os=$os.Caption; build=$os.BuildNumber; session_id=$session; vm=$vm; qa_identity=$qaName;
-    lifecycle='pending'; wack_execution='not_run'; cleanup=$false; microsoft_certified=$false}
+    lifecycle='pending'; wack_execution='not_run'; cleanup=$false; microsoft_certified=$false;
+    offline_engines_requested=[bool]$OfflineFixtures}
 function Save-Receipt {
     $report | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $out 'client.json') -Encoding UTF8
 }
@@ -58,6 +60,68 @@ function Run-Smoke($Registration, [string]$Label) {
     $grounded = $smoke.answer_grounded -eq $true -and $smoke.answer_failure_class -eq 'none'
     $refused = $smoke.answer_grounded -eq $false -and $smoke.answer_failure_class -eq 'official_authority_product_unavailable'
     if (-not ($grounded -or $refused)) { throw 'Installed authority safeguard failed.' }
+}
+function Invoke-NativeFixture([string]$Executable, [string]$Arguments, [string]$Expected) {
+    $info = New-Object Diagnostics.ProcessStartInfo
+    $info.FileName = $Executable
+    $info.WorkingDirectory = Split-Path -Parent $Executable
+    $info.Arguments = $Arguments
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.RedirectStandardOutput = $true
+    $info.RedirectStandardError = $true
+    $process = [Diagnostics.Process]::Start($info)
+    try {
+        $stdout = $process.StandardOutput.ReadToEndAsync()
+        $stderr = $process.StandardError.ReadToEndAsync()
+        if (-not $process.WaitForExit(90000)) { $process.Kill(); throw 'Offline fixture timed out.' }
+        if (-not $stdout.Wait(10000) -or -not $stderr.Wait(10000)) { throw 'Offline fixture output timed out.' }
+        if ($process.ExitCode -ne 0 -or $stdout.Result.Trim() -notmatch $Expected) {
+            $details = ($stderr.Result + "`n" + $stdout.Result).Trim()
+            $details = $details.Substring(0, [Math]::Min(1200, $details.Length))
+            throw "Offline fixture failed: $(Split-Path -Leaf $Executable), exit $($process.ExitCode). $details"
+        }
+        return @{status='pass'; sha256=(Digest $Executable); result=$stdout.Result.Trim()}
+    } finally { $process.Dispose() }
+}
+function Test-OfflineEngines($Registration) {
+    $dir = (Resolve-Path -LiteralPath $OfflineFixtures).Path
+    $probe = Join-Path $work 'offline-engines.ps1'
+    $receipt = Join-Path $out 'offline-engines.json'
+    # WindowsApps only admits these packaged helpers from the corresponding
+    # desktop package context. Run the evidence probe within that context.
+    $head = 'param([string]$Root,[string]$Fixtures,[string]$Receipt)' + "`r`n" +
+        '$ErrorActionPreference = ''Stop''' + "`r`n" +
+        'function Digest { param([string]$File) (Get-FileHash -LiteralPath $File -Algorithm SHA256).Hash.ToLowerInvariant() }' + "`r`n" +
+        'function Invoke-NativeFixture {' + "`r`n" + ${function:Invoke-NativeFixture}.ToString() + "`r`n}`r`n"
+    $body = @'
+try {
+    $image = (Resolve-Path -LiteralPath (Join-Path $Fixtures 'fictional-document.png')).Path
+    $speech = (Resolve-Path -LiteralPath (Join-Path $Fixtures 'fictional-speech.wav')).Path
+    $tess = Join-Path $Root 'store\tesseract'
+    $whisper = Join-Path $Root 'store\whisper'
+    $ocr = Invoke-NativeFixture (Join-Path $tess 'tesseract.exe') ('"' + $image + '" stdout --tessdata-dir "' +
+        (Join-Path $tess 'tessdata') + '" -l eng --psm 6') 'FICTIONAL DOCUMENT NUMBER TWO'
+    $text = Invoke-NativeFixture (Join-Path $whisper 'whisper-cli.exe') ('-m "' +
+        (Join-Path $whisper 'ggml-tiny.en-q5_1.bin') + '" -f "' + $speech + '" -nt -np') 'fictional record contains two documents'
+    $result = @{status='pass'; ocr=$ocr; transcription=$text; image_sha256=(Digest $image); speech_sha256=(Digest $speech)}
+} catch { $result = @{status='fail'; error=$_.Exception.Message} }
+$result | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath ($Receipt + '.tmp') -Encoding UTF8
+Move-Item -LiteralPath ($Receipt + '.tmp') -Destination $Receipt
+'@
+    Set-Content -LiteralPath $probe -Value ($head + $body) -Encoding UTF8
+    $shell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $argsText = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" -Root "{1}" -Fixtures "{2}" -Receipt "{3}"' -f
+        $probe, $Registration.InstallLocation, $dir, $receipt
+    Invoke-CommandInDesktopPackage -PackageFamilyName $Registration.PackageFamilyName -AppId $app.Id -Command $shell -Args $argsText -PreventBreakaway
+    $deadline = [DateTime]::UtcNow.AddMinutes(4)
+    while (-not (Test-Path -LiteralPath $receipt)) {
+        if ([DateTime]::UtcNow -ge $deadline) { throw 'The package-context offline probe did not complete.' }
+        Start-Sleep -Milliseconds 500
+    }
+    $result = Get-Content -LiteralPath $receipt -Raw | ConvertFrom-Json
+    if ($result.status -cne 'pass') { throw $result.error }
+    $report.offline_engines = $result
 }
 $cert = $null
 try {
@@ -116,6 +180,7 @@ try {
         }
         $report.verified_payload_files = $count
         Run-Smoke $registration 'install'
+        if ($OfflineFixtures) { Test-OfflineEngines $registration }
         Run-Smoke $registration 'restart'
         Remove-AppxPackage -Package $registration.PackageFullName -Confirm:$false
         if (Get-AppxPackage -Name $qaName) { throw 'Uninstall failed.' }
