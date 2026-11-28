@@ -28,7 +28,7 @@ jobs:
             commit: dabc1655aaea1a8b2cf80d8a2f118fc8388f956c
           - jurisdiction: US-NH
             repository: JTAHAI/nh-family-law-llm
-            commit: 6060d4730b76f06354d943bdd21d7be8167a9d9d
+            commit: 95eb774e67c2d933549b604d3ba447535c66eedb
     runs-on: ${{ matrix.os }}
     timeout-minutes: 150
     steps:
