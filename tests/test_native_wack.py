@@ -43,3 +43,13 @@ def test_incomplete_contradictory_or_foreign_native_evidence_blocks(tmp_path, ch
 def test_multiple_native_reports_are_not_reused(tmp_path):
     (tmp_path / "old.xml").write_text("<REPORT/>", encoding="utf-8")
     assert native(tmp_path)["status"] == "blocked"
+
+
+def test_optional_findings_retain_bounded_diagnostics(tmp_path):
+    messages = '<MESSAGE TEXT="Fixture payload reference"/>' * 15
+    result = native(tmp_path, test_result="FAIL", extra=f"<MESSAGES>{messages}</MESSAGES>")
+    assert result["status"] == "blocked"
+    finding, = result["report"]["failures"]
+    assert finding["optional"] and finding["native_result"] == "FAIL"
+    assert finding["message_count"] == 15
+    assert finding["messages"] == ["Fixture payload reference"] * 12

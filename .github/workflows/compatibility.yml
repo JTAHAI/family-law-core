@@ -147,8 +147,10 @@ jobs:
             dist/packaged-lookup/browser-result.json
             dist/state/app/dist/hosted-qualification/evidence/installed-lifecycle.json
             dist/state/app/dist/hosted-qualification/evidence/wack/*.json
+            dist/state/app/dist/hosted-qualification/evidence/wack/native-report.xml
             dist/state/app/dist/core-candidate/evidence/isolated-qa/install-report.json
             dist/state/app/dist/core-candidate/evidence/wack/wack-result.json
+            dist/state/app/dist/core-candidate/evidence/wack/native-report.xml
           if-no-files-found: error
       - name: Preserve the exact unsigned MSIX
         if: ${{ runner.os == 'Windows' && inputs.build_windows && !cancelled() && hashFiles('dist/state/app/dist/core-candidate/msix/*.msix') != '' }}

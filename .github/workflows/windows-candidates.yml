@@ -14,7 +14,7 @@ jobs:
       - name: Stage the private draft inputs for the read-only test workers
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release download qa-input-39a7366 --repo "$GITHUB_REPOSITORY" --pattern '*.msix' --dir packages
+        run: gh release download qa-input-190e484 --repo "$GITHUB_REPOSITORY" --pattern '*.msix' --dir packages
       - uses: actions/upload-artifact@v4
         with:
           name: sealed-inputs-${{ github.run_id }}
@@ -34,12 +34,12 @@ jobs:
             donor: JTAHAI/nh-family-law-llm
             revision: 50b95093f0b9b63b8bb51cc44eca8a3aeaa4cc01
             package: NHFamilyLawLLM_8.0.10.0_x64.msix
-            sha256: 25b339c118ff6c20420363530b8c6687f6282e711ba8d585a366b16ab5f2bade
+            sha256: e7797695106fcc8d76269577d48c7ebd7c152ff0039d7eef77f1a2d7e6e570c4
           - state: US-ME
             donor: JTAHAI/maine-family-law-llm
             revision: 89535c7e71b7f4d4e0ed23f48870bd043b1f8c87
             package: MaineFamilyLawLLM_9.0.1.0_x64.msix
-            sha256: 9507cfb2a4e9107a6da6d4c203c69eab9987ed9090f2a0ba604ed22507ed8f97
+            sha256: ca27d39b153beeae6a97cb54d235f3e0de344a9a7c3732c8ef73aee13a87e9b7
     steps:
       - uses: actions/checkout@v4
         with:

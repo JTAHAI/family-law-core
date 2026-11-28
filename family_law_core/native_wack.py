@@ -45,8 +45,13 @@ def _classify(root, identity: dict) -> tuple[list[str], list[dict], int]:
             outcomes.extend(node.attrib[key] for key in ("STATUS", "RESULT") if key in node.attrib)
             if (len(node.findall("RESULT")) != 1 or any(value != "PASS" for value in outcomes)
                     or node.find(".//FAILURE") is not None or node.find(".//ERROR") is not None):
+                messages = node.findall("./MESSAGES/MESSAGE")
                 failures.append({"node": node.tag, "id": node.get("INDEX", ""),
-                                 "name": node.get("NAME", "")[:160]})
+                                 "name": node.get("NAME", "")[:160],
+                                 "native_result": (node.findtext("RESULT") or "")[:64],
+                                 "optional": test.get("OPTIONAL") == "TRUE",
+                                 "message_count": len(messages),
+                                 "messages": [m.get("TEXT", "")[:512] for m in messages[:12]]})
             elif node is test:
                 passed += 1
     if failures:
