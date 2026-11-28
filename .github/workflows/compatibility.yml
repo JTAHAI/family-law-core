@@ -25,7 +25,7 @@ jobs:
         state:
           - jurisdiction: US-ME
             repository: JTAHAI/maine-family-law-llm
-            commit: 89535c7e71b7f4d4e0ed23f48870bd043b1f8c87
+            commit: dabc1655aaea1a8b2cf80d8a2f118fc8388f956c
           - jurisdiction: US-NH
             repository: JTAHAI/nh-family-law-llm
             commit: 6060d4730b76f06354d943bdd21d7be8167a9d9d

@@ -14,10 +14,10 @@ class Product:
 
 PRODUCTS = MappingProxyType({
     "US-ME": Product(
-        "89535c7e71b7f4d4e0ed23f48870bd043b1f8c87",
-        "e6e4196ef729d21a2cbc627fac846091cde651f9",
+        "dabc1655aaea1a8b2cf80d8a2f118fc8388f956c",
+        "2e20284709b14019f75f6b8d35462e76f255bbbd",
         "TAHAIWebServices.MaineFamilyLawLLM",
-        "9.0.1.0",
+        "9.0.3.0",
     ),
     "US-NH": Product(
         "6060d4730b76f06354d943bdd21d7be8167a9d9d",

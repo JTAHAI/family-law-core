@@ -22,7 +22,7 @@ family-law-packs = "family_law_core.pack_workspace:main"
 include = ["family_law_core*"]
 
 [tool.setuptools.package-data]
-family_law_core = ["windows-app.manifest", "windows-whisper-runtime.ps1", "maine-release-hardening.patch"]
+family_law_core = ["windows-app.manifest", "windows-whisper-runtime.ps1"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -54,10 +54,16 @@ jobs:
         with:
           python-version: '3.11'
       - name: Prepare qualification tools from the pinned product
+        env:
+          DONOR_COMMIT: ${{ matrix.revision }}
+          PRODUCT_STATE: ${{ matrix.state }}
         run: |
+          $head = (git -C dist/donor rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $head -cne $env:DONOR_COMMIT) { throw 'Archived product source differs from its qualification pin.' }
           python -m pip install .
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python -B -m family_law_core.materialize --jurisdiction ${{ matrix.state }} --source-repo dist/donor --output dist/state
+          python -B -c "from pathlib import Path; import os; from family_law_core.materialize import install_native_wack_verifier; install_native_wack_verifier(Path('dist/donor'), os.environ['PRODUCT_STATE'])"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - uses: actions/download-artifact@v4
         with:
           name: sealed-inputs-${{ github.run_id }}
@@ -67,20 +73,20 @@ jobs:
           PACKAGE: ${{ matrix.package }}
           EXPECTED_SHA256: ${{ matrix.sha256 }}
         run: |
-          $dir = New-Item -Type Directory -Path dist/state/app/dist/core-candidate/msix -Force
+          $dir = New-Item -Type Directory -Path dist/donor/dist/core-candidate/msix -Force
           Copy-Item -LiteralPath (Join-Path dist/sealed $env:PACKAGE) -Destination $dir.FullName
           $digest = (Get-FileHash -LiteralPath (Join-Path $dir $env:PACKAGE)).Hash
           if ($digest -ne $env:EXPECTED_SHA256) { throw 'Candidate digest mismatch.' }
           Write-Host "$env:PACKAGE $digest"
       - name: Run installed lifecycle and native WACK
         shell: powershell
-        run: ./scripts/qualify-hosted-windows.ps1 -Jurisdiction ${{ matrix.state }} -ApplicationRoot dist/state/app
+        run: ./scripts/qualify-hosted-windows.ps1 -Jurisdiction ${{ matrix.state }} -ApplicationRoot dist/donor
       - name: Preserve native test evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: qualification-${{ matrix.state }}-${{ github.run_attempt }}
           path: |
-            dist/state/app/dist/hosted-qualification/evidence
-            dist/state/app/dist/core-candidate/evidence
+            dist/donor/dist/hosted-qualification/evidence
+            dist/donor/dist/core-candidate/evidence
           if-no-files-found: warn

@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import os
 import stat
 import subprocess
 import tempfile
@@ -43,7 +42,7 @@ SHARED_MODULES = {
 STRICT_JSON_BLOB = "53f32736992434b7d104f8f88433fec765d771fb"
 PARSER_SANDBOX_BLOB = "1547fc6869f3929ef7c86c9215908857ed92ba01"
 DURABLE_IO_BLOBS = {
-    "US-ME": "506a888349a3a9e4eac65472892bb206082ad4a4",
+    "US-ME": "dec1753a56dfdc7d85ab99d086ffe4d14274a77a",
     "US-NH": "f8687afc7f4b8d57aee040c12b606d85ecdb359d",
 }
 RESERVE_ENV = {
@@ -61,31 +60,12 @@ HEALTH_ADAPTERS = {
     ),
 }
 EVAL_ROOT_BLOBS = {
-    "US-ME": "9ecbcf4419c9297d80153ae04119b72e3b7db23b",
+    "US-ME": "d7f2cb44e0d2c9f3835253d6c231ae70bd1bf962",
     "US-NH": "9e85eebf2057bc936c606a919584e79cd6a3c8a3",
 }
 MODEL_ROOT_BLOBS = {
     "US-ME": "219ce68771bec559d99a087efa23586e7a218e55",
     "US-NH": "d36b3350f2e2281ddc577b8eabfc99c71ba17137",
-}
-MAINE_PATCH_OUTPUTS = {
-    "app/api/routes/models.py": "831e90094b23b20b3af59b51b433028846fd9b98",
-    "app/store_entrypoint.py": "e20136569a3722af3eccf3d1edb3bd673a209039",
-    "legal/model_orchestration/store.py": MODEL_ROOT_BLOBS["US-ME"],
-    "legal/productivity/workbench.py": "132e3dc894ceda4aef1c07aee1b7ae4de54a64a8",
-    "scripts/build-msix.ps1": "d63830ea2f241d37f2957bc33cbc5caa13a26f72",
-    "scripts/build-store-runtime.ps1": "4bcf05c7ffdab588bb77e96537de092b329082c2",
-    "scripts/store-build-workspace.ps1": "da9ba8337790a9e0b1f8e46dce340ef480aa58f4",
-    "scripts/test-store-runtime.ps1": "f1e3960d7bec9dfd9ee096a6dc3cf52e77be3300",
-    "store/pyinstaller/maine_family_law_llm.spec": "d1f92782206c6bf2743148a4322da7ad3dc3e374",
-    "store/pyinstaller/requirements-store-build.txt": "cdbd84a90de5ee0be16290966b8d93bf39a540e1",
-    "store/pyinstaller/requirements-store-essential.txt": "f7ac334281b769b8c52bdf244fd673864adc800f",
-    "tests/test_pass151_incremental_encrypted_backups_acceptance.py": "31dabcfdac7916c1eb5fb64407866bb8b87581a3",
-    "tests/test_production_api_gateway.py": "949c3b5f787c806c457b7f19b3ce6459fc210af9",
-    "tests/test_release_unattended_build.py": "483c40f5499ccd606831b0e05869ada79f4d315f",
-    "tests/test_store_packaging.py": "b01c695c5f713838b6653131652161e3eb1d9f91",
-    "tests/test_v540_local_agent_api_ui.py": "f410fe07059c3435fd4a7e0c9722573b91e5fa66",
-    "tests/test_v650_local_intelligence_control_center.py": "fdb0bed10a0bca65d50f016b1ab0cbd33a70e559",
 }
 PACK_CATALOG_BLOBS = {
     "US-ME": "4b69801a8713656bf10bb194cbd79c418bf62f1d",
@@ -96,6 +76,23 @@ PACK_CATALOG_BLOBS = {
 def _git_blob_id(payload: bytes) -> str:
     header = f"blob {len(payload)}\0".encode("ascii")
     return hashlib.sha1(header + payload, usedforsecurity=False).hexdigest()
+
+
+def install_native_wack_verifier(app: Path, jurisdiction: str) -> dict[str, str]:
+    """Install the current evidence parser beside a pinned product harness."""
+    if jurisdiction not in PRODUCTS:
+        raise ValueError("Unknown product for native WACK qualification")
+    parser = files("family_law_core").joinpath("native_wack.py").read_bytes()
+    updates = {"scripts/verify-native-wack.py": parser}
+    if jurisdiction == "US-NH":
+        relative = "scripts/test-store-qa-wack.ps1"
+        harness = (app / relative).read_bytes()
+        if harness.count(b"'parse-wack-report.py'") != 1:
+            raise ValueError("Native WACK tool integration point changed")
+        updates[relative] = harness.replace(b"'parse-wack-report.py'", b"'verify-native-wack.py'")
+    for relative, content in updates.items():
+        (app / relative).write_bytes(content)
+    return {relative: hashlib.sha256(content).hexdigest() for relative, content in updates.items()}
 
 
 def _extract_source(
@@ -240,26 +237,6 @@ def _materialize_external_root_checks(app: Path, jurisdiction: str) -> dict[str,
     return digests
 
 
-def _apply_maine_release_patch(app: Path) -> dict[str, str]:
-    # The source tree has already been checked byte-for-byte against its pin.
-    # Stop Git discovery at the generated directory to keep the patch out of
-    # any containing checkout.
-    env = {key: value for key, value in os.environ.items() if not key.upper().startswith("GIT_")}
-    env["GIT_CEILING_DIRECTORIES"] = str(app.parent)
-    patch = files("family_law_core").joinpath("maine-release-hardening.patch").read_bytes()
-    subprocess.run(
-        ["git", "-c", "core.autocrlf=false", "apply", "--whitespace=error", "-"],
-        input=patch, cwd=app, env=env, check=True, timeout=30,
-    )
-    digests = {}
-    for relative, expected in MAINE_PATCH_OUTPUTS.items():
-        content = (app / relative).read_bytes()
-        if _git_blob_id(content) != expected:
-            raise ValueError(f"Maine release hardening patch differs at {relative}")
-        digests[relative] = hashlib.sha256(content).hexdigest()
-    return digests
-
-
 def _materialize_pack_signatures(app: Path, jurisdiction: str) -> dict[str, str]:
     relative = Path("legal/jurisdiction")
     catalog = app / relative / "packs.py"
@@ -389,8 +366,6 @@ def materialize(jurisdiction: str, source_repo: Path, output: Path) -> dict:
         target.write_bytes(content)
         modules[f"legal/{relative}"] = hashlib.sha256(content).hexdigest()
     modules.update(_materialize_health(app, jurisdiction))
-    if jurisdiction == "US-ME":
-        modules.update(_apply_maine_release_patch(app))
     modules.update(_materialize_external_root_checks(app, jurisdiction))
     modules.update(_materialize_pack_signatures(app, jurisdiction))
     # This smoke checks worker dispatch and refusal. Host startup time is
@@ -409,40 +384,8 @@ def materialize(jurisdiction: str, source_repo: Path, output: Path) -> dict:
     )
     worker_fixture.write_bytes(fixture)
     modules[relative] = hashlib.sha256(fixture).hexdigest()
-    native_parser = files("family_law_core").joinpath("native_wack.py").read_bytes()
-    native_path = "scripts/verify-native-wack.py"
-    (app / native_path).write_bytes(native_parser)
-    modules[native_path] = hashlib.sha256(native_parser).hexdigest()
-    if jurisdiction == "US-NH":
-        harness_path = "scripts/test-store-qa-wack.ps1"
-        harness = (app / harness_path).read_bytes()
-        if harness.count(b"'parse-wack-report.py'") != 1:
-            raise ValueError("Native WACK tool integration point changed")
-        harness = harness.replace(b"'parse-wack-report.py'", b"'verify-native-wack.py'")
-        (app / harness_path).write_bytes(harness)
-        modules[harness_path] = hashlib.sha256(harness).hexdigest()
+    modules.update(install_native_wack_verifier(app, jurisdiction))
     modules.update(install_pack_runtime(app, HEALTH_ADAPTERS[jurisdiction][0], jurisdiction, ADAPTERS[jurisdiction][0]))
-    if jurisdiction == "US-ME":
-        metadata = app / "pyproject.toml"
-        original = metadata.read_bytes()
-        if _git_blob_id(original) != "76d9ee94dd72c2b27daa4691abbc45f0b37f9417":
-            raise ValueError("Maine dependency metadata changed")
-        # FastAPI validates file upload routes when importing the gateway.
-        api = b"\napi = [\n"
-        content = original.replace(api, api + b'  "python-multipart>=0.0.20,<1",\n')
-        metadata.write_bytes(content)
-        modules["pyproject.toml"] = hashlib.sha256(content).hexdigest()
-        # Two filing-positive controls share this synthetic payload. The gate
-        # requires a completed privacy report in addition to the boolean.
-        relative = "tests/test_pass37_pass38_drafting_filing_gate.py"
-        fixture = app / relative
-        content = fixture.read_bytes()
-        anchor = b'        "privacy_review_complete": True,\n        "authority_matrix":'
-        if content.count(anchor) != 1:
-            raise ValueError("Maine filing fixture changed")
-        content = content.replace(anchor, b'        "privacy_report": {"status": "checked", "blockers": []},\n' + anchor)
-        fixture.write_bytes(content)
-        modules[relative] = hashlib.sha256(content).hexdigest()
     receipt = {
         "schema_version": "family-law-core.materialization.v1",
         "jurisdiction": jurisdiction,

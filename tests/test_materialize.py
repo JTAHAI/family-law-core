@@ -1,3 +1,4 @@
+from hashlib import sha256
 from importlib.resources import files
 from zipfile import ZipFile, ZipInfo
 
@@ -7,6 +8,7 @@ from family_law_core.materialize import (
     SHARED_MODULES,
     _extract_source,
     _git_blob_id,
+    install_native_wack_verifier,
     materialize,
 )
 
@@ -16,6 +18,34 @@ def test_initial_modules_match_both_pinned_donor_blobs():
         assert _git_blob_id(files("family_law_core").joinpath(*relative.split("/")).read_bytes()) == (
             expected
         )
+
+
+def test_archived_nh_wack_harness_updates_only_the_parser(tmp_path):
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    harness = scripts / "test-store-qa-wack.ps1"
+    harness.write_bytes(b"& python (Join-Path $PSScriptRoot 'parse-wack-report.py')\r\n")
+
+    digests = install_native_wack_verifier(tmp_path, "US-NH")
+
+    parser = scripts / "verify-native-wack.py"
+    assert parser.read_bytes() == files("family_law_core").joinpath("native_wack.py").read_bytes()
+    assert harness.read_bytes() == b"& python (Join-Path $PSScriptRoot 'verify-native-wack.py')\r\n"
+    assert digests == {
+        path.relative_to(tmp_path).as_posix(): sha256(path.read_bytes()).hexdigest()
+        for path in (harness, parser)
+    }
+
+
+def test_archived_nh_wack_harness_requires_the_known_integration_point(tmp_path):
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    (scripts / "test-store-qa-wack.ps1").write_bytes(b"& python verification.py")
+
+    with pytest.raises(ValueError, match="integration point changed"):
+        install_native_wack_verifier(tmp_path, "US-NH")
+
+    assert not (scripts / "verify-native-wack.py").exists()
 
 
 @pytest.mark.parametrize("name", ["../outside.txt", ".git/config", "a\\b.txt", "NUL"])

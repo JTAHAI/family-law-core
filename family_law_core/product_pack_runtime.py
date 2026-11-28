@@ -180,39 +180,30 @@ def selected_pack_answer(tenant: str, matter: str, question: str) -> dict:
     write(gateway, source.encode())
 
     staging = app / "scripts/stage-whisper-vc-runtime.ps1"
-    write(staging, package.joinpath("windows-whisper-runtime.ps1").read_bytes())
+    staging_bytes = package.joinpath("windows-whisper-runtime.ps1").read_bytes()
     provision = app / "scripts/provision-whisper-engine.ps1"
     source = provision.read_text(encoding="utf-8")
-    anchor = "$manifest = [ordered]@{"
-    source = _replace(source, anchor, '''. (Join-Path $PSScriptRoot "stage-whisper-vc-runtime.ps1")
+    if staging.exists():
+        if (staging.read_bytes() != staging_bytes
+                or source.count("Install-WhisperVisualCppRuntime $Destination") != 1
+                or source.count("visual_cpp_runtime = $redistributables") != 1):
+            raise ValueError("Unexpected product Whisper dependency staging")
+    else:
+        anchor = "$manifest = [ordered]@{"
+        source = _replace(source, anchor, '''. (Join-Path $PSScriptRoot "stage-whisper-vc-runtime.ps1")
 $redistributables = Install-WhisperVisualCppRuntime $Destination
 
 ''' + anchor + '\n  visual_cpp_runtime = $redistributables')
+    write(staging, staging_bytes)
     write(provision, source.encode())
-
-    if jurisdiction == "US-ME":
-        auth = package.joinpath("security/authenticode.py").read_bytes()
-        write(app / "family_law_core/security/authenticode.py", auth)
-        installer = app / "legal/local_ai/installer.py"
-        source = installer.read_text(encoding="utf-8")
-        start = source.index("def signature_valid(path):\n")
-        end = source.index("\n\ndef engine_path():", start)
-        source = source[:start] + '''def signature_valid(path):
-    from family_law_core.security.authenticode import verified_publisher
-
-    return verified_publisher(path) == "Ollama Inc."
-''' + source[end:]
-        write(installer, source.encode())
 
     spec = app / "store" / "pyinstaller" / (product + ".spec")
     source = spec.read_text(encoding="utf-8")
     launcher_manifest = spec.parent / "windows-app.manifest"
     manifest_bytes = files("family_law_core").joinpath("windows-app.manifest").read_bytes()
     manifest_setting = 'manifest=str(ROOT / "store" / "pyinstaller" / "windows-app.manifest"),'
-    if jurisdiction == "US-ME":
-        source = _replace(source, "    icon=str(ICON_PATH),", "    icon=str(ICON_PATH),\n    " + manifest_setting)
-    elif launcher_manifest.read_bytes() != manifest_bytes or source.count(manifest_setting) != 1:
-        raise ValueError("Unexpected NH desktop launcher manifest")
+    if launcher_manifest.read_bytes() != manifest_bytes or source.count(manifest_setting) != 1:
+        raise ValueError("Unexpected desktop launcher manifest")
     write(launcher_manifest, manifest_bytes)
     anchor = 'datas += collect_source_package_files(ROOT / "legal", destination="src/legal")'
     source = _replace(source, anchor, anchor + '\ndatas += collect_source_package_files(ROOT / "family_law_core", destination="family_law_core")')
@@ -228,6 +219,7 @@ qualification_only = {
 }
 datas = [(source, target) for source, target in datas if Path(source) not in qualification_only]
 '''.replace("PRODUCT", repr(product))
-    source = _replace(source, anchor, tooling + anchor)
+    if tooling.strip() not in source:
+        source = _replace(source, anchor, tooling + anchor)
     write(spec, source.encode())
     return installed
