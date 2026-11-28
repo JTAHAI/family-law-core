@@ -90,7 +90,8 @@ def run(generated: Path, *, full: bool) -> int:
     targets = ["tests"] if full else [f"tests/{name}" for name in COMMON_TESTS]
     if not full:
         if receipt["jurisdiction"] == "US-NH":
-            targets.append("tests/test_pass02_nh_authority_elimination.py")
+            targets.extend(["tests/test_pass02_nh_authority_elimination.py",
+                            "tests/test_official_ingest_pipeline.py"])
         else:
             targets.extend(["tests/test_compound_claim_filing_boundary.py",
                             "tests/test_pass37_pass38_drafting_filing_gate.py",
