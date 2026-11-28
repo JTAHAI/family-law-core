@@ -14,6 +14,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 COMMON_TESTS = [
     "test_matter_ingestion_pass9.py",
+    "test_v510_dependency_security.py",
+    "test_public_supply_chain_hardening.py",
     "test_pass138_local_api_abuse_resistance_acceptance.py",
     "test_pass191_jurisdiction_pack_interface_acceptance.py",
     "test_pass192_fictional_second_state_reference_acceptance.py",

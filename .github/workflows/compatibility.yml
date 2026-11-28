@@ -25,10 +25,10 @@ jobs:
         state:
           - jurisdiction: US-ME
             repository: JTAHAI/maine-family-law-llm
-            commit: 8bafd2d314f8de41e7022bee7974d2a09807f43a
+            commit: 3ed38b5fc4301bd1befc215c584f57ae10d611af
           - jurisdiction: US-NH
             repository: JTAHAI/nh-family-law-llm
-            commit: e1d267834ac1da9f595e4121aec1fc49789026e5
+            commit: b4f50b7efaa10c9b212993910b9040f539c33e6a
     runs-on: ${{ matrix.os }}
     timeout-minutes: 150
     steps:
@@ -84,6 +84,7 @@ jobs:
           venv.create(environment, with_pip=True)
           binaries = environment / ("Scripts" if os.name == "nt" else "bin")
           python = binaries / ("python.exe" if os.name == "nt" else "python")
+          subprocess.run([str(python), "-m", "pip", "install", "--upgrade", "pip>=26.2"], check=True)
           subprocess.run([str(python), "-m", "pip", "install", "torch>=2.5,<3",
                           "--index-url", "https://download.pytorch.org/whl/cpu"], check=True)
           with open(os.environ["GITHUB_PATH"], "a", encoding="utf-8") as stream:
@@ -102,7 +103,7 @@ jobs:
           if os.environ["FULL_REGRESSION"] == "true" and os.environ["STATE_JURISDICTION"] == "US-ME":
               extras += ",release-hardening,fast-interchange"
           subprocess.run([sys.executable, "-m", "pip", "install", f"./dist/state/app[{extras}]",
-                          "psutil>=6,<8", "fpdf2>=2.8,<3", "Pillow>=12.3,<13", "jsonschema>=4,<5"], check=True)
+                          "psutil>=6,<8", "fpdf2>=2.8,<3", "Pillow>=13,<14", "jsonschema>=4,<5"], check=True)
       - name: Check installed dependencies
         run: python -m pip check
       - name: Exercise the materialized state's exact modules
