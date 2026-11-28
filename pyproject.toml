@@ -21,6 +21,9 @@ family-law-packs = "family_law_core.pack_workspace:main"
 [tool.setuptools.packages.find]
 include = ["family_law_core*"]
 
+[tool.setuptools.package-data]
+family_law_core = ["windows-app.manifest"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]

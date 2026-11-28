@@ -181,6 +181,14 @@ def selected_pack_answer(tenant: str, matter: str, question: str) -> dict:
 
     spec = app / "store" / "pyinstaller" / (product + ".spec")
     source = spec.read_text(encoding="utf-8")
+    launcher_manifest = spec.parent / "windows-app.manifest"
+    manifest_bytes = files("family_law_core").joinpath("windows-app.manifest").read_bytes()
+    manifest_setting = 'manifest=str(ROOT / "store" / "pyinstaller" / "windows-app.manifest"),'
+    if jurisdiction == "US-ME":
+        source = _replace(source, "    icon=str(ICON_PATH),", "    icon=str(ICON_PATH),\n    " + manifest_setting)
+    elif launcher_manifest.read_bytes() != manifest_bytes or source.count(manifest_setting) != 1:
+        raise ValueError("Unexpected NH desktop launcher manifest")
+    write(launcher_manifest, manifest_bytes)
     anchor = 'datas += collect_source_package_files(ROOT / "legal", destination="src/legal")'
     source = _replace(source, anchor, anchor + '\ndatas += collect_source_package_files(ROOT / "family_law_core", destination="family_law_core")')
     anchor = "hiddenimports = sorted(set(hiddenimports))"

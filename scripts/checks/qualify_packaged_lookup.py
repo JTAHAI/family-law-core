@@ -17,6 +17,15 @@ from family_law_core.products import PRODUCTS
 from scripts.checks.pack_fixture import pack_fixture
 
 
+def check_launcher_manifest(executable: Path, mt: Path, output: Path) -> None:
+    subprocess.run([str(mt), "-nologo", f"-inputresource:{executable};#1", f"-out:{output}"],
+                   check=True, timeout=30)
+    settings = ElementTree.parse(output).find(".//{urn:schemas-microsoft-com:asm.v3}windowsSettings")
+    ns = "{http://schemas.microsoft.com/SMI/2016/WindowsSettings}"
+    if settings is None or settings.findtext(ns + "dpiAwareness") != "PerMonitorV2":
+        raise ValueError("The sealed launcher lacks PerMonitorV2 DPI awareness")
+
+
 def qualify(state: str, package: Path, makeappx: Path, work: Path, playwright: Path | None = None) -> dict:
     work.mkdir()
     product = PRODUCTS[state]
@@ -33,6 +42,7 @@ def qualify(state: str, package: Path, makeappx: Path, work: Path, playwright: P
     with (work / "unpack.log").open("wb") as log:
         subprocess.run([str(makeappx), "unpack", "/p", str(package), "/d", str(target)],
                        stdout=log, stderr=subprocess.STDOUT, check=True, timeout=180)
+    check_launcher_manifest(target / filename, makeappx.with_name("mt.exe"), work / "launcher-manifest.xml")
     prefix = "NHFL" if state == "US-NH" else "MFL"
     profile = work / "profile"
     profile.mkdir()
@@ -129,7 +139,7 @@ def qualify(state: str, package: Path, makeappx: Path, work: Path, playwright: P
                     process.wait(timeout=10)
     with package.open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
-    return {"jurisdiction": state, "package_sha256": digest, "identity": identity["Name"],
+    return {"jurisdiction": state, "package_sha256": digest, "identity": identity["Name"], "dpi_awareness": "PerMonitorV2",
             "scope": "unpacked_msix_loopback_lookup", "result": "pass",
             "installed_app_tested": False, "wack_tested": False}
 
