@@ -111,6 +111,12 @@ def test_cli_requires_the_pinned_component_set(tmp_path, monkeypatch, capsys):
     main()
     output = json.loads(capsys.readouterr().out)
     assert output["source_card_count"] == 1 and not output["filing_ready"]
+    args[3] = "D:relative"
+    with pytest.raises(SystemExit) as exc:
+        main()
+    assert exc.value.code == 1
+    assert "pack_local_directory_required" in capsys.readouterr().err
+    args[3] = str(root)
     args[-1] = "0" * 64
     with pytest.raises(SystemExit) as exc:
         main()

@@ -27,7 +27,9 @@ from family_law_core.states import STATES
 
 def local_catalog_path(path: Path) -> Path:
     """Reject network/device namespaces and linked paths before accessing a catalog."""
-    windows = PureWindowsPath(path)
+    # On Python 3.11 a PosixPath is copied component by component and its
+    # double-slash anchor can be lost when converting between path flavours.
+    windows = PureWindowsPath(os.fspath(path))
     if windows.drive.startswith("\\\\") or (windows.drive and not windows.root) or ".." in windows.parts:
         raise PackBindingError("pack_local_directory_required")
     absolute = path.absolute()
@@ -168,7 +170,7 @@ def main() -> None:
             "jurisdiction_decision_prohibited": True,
         }
         try:
-            root = args.catalog.absolute()
+            root = local_catalog_path(args.catalog)
             bound = load_selection(root, args.jurisdiction, selection)
             result = (lookup_form(bound, args.form, root) if args.form is not None
                       else lookup_sources(bound, args.citation, root))

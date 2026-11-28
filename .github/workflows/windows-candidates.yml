@@ -1,0 +1,66 @@
+name: Qualify sealed Windows candidates
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  installed:
+    runs-on: windows-2025
+    timeout-minutes: 65
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - state: US-NH
+            donor: JTAHAI/nh-family-law-llm
+            revision: 50b95093f0b9b63b8bb51cc44eca8a3aeaa4cc01
+            package: NHFamilyLawLLM_8.0.10.0_x64.msix
+            sha256: 25b339c118ff6c20420363530b8c6687f6282e711ba8d585a366b16ab5f2bade
+          - state: US-ME
+            donor: JTAHAI/maine-family-law-llm
+            revision: 89535c7e71b7f4d4e0ed23f48870bd043b1f8c87
+            package: MaineFamilyLawLLM_9.0.1.0_x64.msix
+            sha256: 9507cfb2a4e9107a6da6d4c203c69eab9987ed9090f2a0ba604ed22507ed8f97
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ matrix.donor }}
+          ref: ${{ matrix.revision }}
+          path: dist/donor
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Prepare qualification tools from the pinned product
+        run: |
+          python -m pip install .
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -B -m family_law_core.materialize --jurisdiction ${{ matrix.state }} --source-repo dist/donor --output dist/state
+      - name: Retrieve and verify the original unsigned MSIX
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PACKAGE: ${{ matrix.package }}
+          EXPECTED_SHA256: ${{ matrix.sha256 }}
+        run: |
+          $dir = New-Item -Type Directory -Path dist/state/app/dist/core-candidate/msix -Force
+          gh release download qa-input-39a7366 --pattern $env:PACKAGE --dir $dir.FullName
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $digest = (Get-FileHash -LiteralPath (Join-Path $dir $env:PACKAGE)).Hash
+          if ($digest -ne $env:EXPECTED_SHA256) { throw 'Candidate digest mismatch.' }
+          Write-Host "$env:PACKAGE $digest"
+      - name: Run installed lifecycle and native WACK
+        shell: powershell
+        run: ./scripts/qualify-hosted-windows.ps1 -Jurisdiction ${{ matrix.state }} -ApplicationRoot dist/state/app
+      - name: Preserve native test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qualification-${{ matrix.state }}-${{ github.run_attempt }}
+          path: |
+            dist/state/app/dist/hosted-qualification/evidence
+            dist/state/app/dist/core-candidate/evidence
+          if-no-files-found: warn
