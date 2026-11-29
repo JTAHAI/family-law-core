@@ -1,0 +1,41 @@
+diff --git a/bootloader/src/pyi_main.c b/bootloader/src/pyi_main.c
+index 2239b72..9dcfc37 100644
+--- a/bootloader/src/pyi_main.c
++++ b/bootloader/src/pyi_main.c
+@@ -133,4 +133,10 @@ pyi_main(struct PYI_CONTEXT *pyi_ctx)
+     /* Check if archive contains extractable entries - this implies
+      * that we are running in onefile mode */
+     pyi_ctx->is_onefile = pyi_ctx->archive->contains_extractable_entries;
++#if defined(_WIN32) && defined(FAMILY_LAW_ONEDIR_ONLY)
++    if (pyi_ctx->is_onefile) {
++        PYI_ERROR("This Windows bootloader only accepts one-directory bundles.\n");
++        return -1;
++    }
++#endif
+     PYI_DEBUG("LOADER: application has %s semantics...\n", pyi_ctx->is_onefile ? "onefile" : "onedir");
+diff --git a/bootloader/src/pyi_utils_win32.c b/bootloader/src/pyi_utils_win32.c
+index 382e5ee..089e78a 100644
+--- a/bootloader/src/pyi_utils_win32.c
++++ b/bootloader/src/pyi_utils_win32.c
+@@ -416,6 +416,15 @@ pyi_recursive_rmdir(const char *dir_path)
+ /**********************************************************************\
+  *                  Child process spawning (onefile)                  *
+ \**********************************************************************/
++#if defined(FAMILY_LAW_ONEDIR_ONLY)
++int
++pyi_utils_create_child(struct PYI_CONTEXT *pyi_ctx)
++{
++    (void)pyi_ctx;
++    PYI_ERROR("The one-directory bootloader cannot start a one-file child.\n");
++    return -1;
++}
++#else
+ static BOOL WINAPI
+ _pyi_win32_console_ctrl(DWORD dwCtrlType)
+ {
+@@ -836,3 +845,5 @@ pyi_utils_create_child(struct PYI_CONTEXT *pyi_ctx)
++#endif
++
+ /**********************************************************************\
+  *             Security descriptor for temporary directory            *
+ \**********************************************************************/
