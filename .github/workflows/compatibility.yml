@@ -25,10 +25,10 @@ jobs:
         state:
           - jurisdiction: US-ME
             repository: JTAHAI/maine-family-law-llm
-            commit: d5f96cdf07ed0ac8f7f4574e719944a689247dd4
+            commit: f9b2db9ab19b854776401a14693b47b076b20e7f
           - jurisdiction: US-NH
             repository: JTAHAI/nh-family-law-llm
-            commit: 3f5bda944a1d9571149a6c02ac79146823a6a072
+            commit: 605eb2e791129c0caa07330ac1369aceb49563a3
     runs-on: ${{ matrix.os }}
     timeout-minutes: 150
     steps:
